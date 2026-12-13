@@ -2,6 +2,11 @@
 
 All notable changes to **AGY-Stepcode-CLI-Bridge** are documented in this file.
 
+## [2.2.3] - 2026-12-13
+
+- **修复顶栏悬浮胶囊实时速度恒显 `0 t/s`**：`lib/cdp-injector.mjs` 的 `capsuleView()` 补齐透传 `liveTokPerSec` 与 `avgTokPerSec`，并在存在运行中任务时按 750ms 节拍仅在内容变化时推送刷新（空闲期仍零 CDP 通信），流式输出显示实时速率、工具执行间隙平滑回退均速。
+- **右侧面板任务元数据优化**：运行中流式输出时同时展示实时速率与均速；已产生 Token 但接口返回 `cost = 0`（科研计划按额度池计费）时显示「按额度池计费」，避免误导显示 `0`。
+
 ## [2.2.2] - 2026-12-12
 
 - **修复新建对话页未打开右侧面板时不显示悬浮胶囊**：`lib/cdp-injector.mjs` 的 `inspectHostPage()` 补齐 Antigravity 2.39 顶栏 `[class*="@container/titlebar"]` 识别并增加新窗口短间隔重试，`sidecars/panel/overlay-client.js` 在新建页无左侧标题栏时同样稳定挂载至 `div.shrink-0` 顶栏控制组。

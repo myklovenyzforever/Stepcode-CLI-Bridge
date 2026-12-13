@@ -301,3 +301,25 @@ test('blank new-conversation page mounts on titlebar-only shell without sidecar 
     assert.deepEqual(targeted.resolvedDraftScope, { windowId: second.overlay.getState().windowId, draftId: second.overlay.getState().draftId });
   } finally { await f.close(); }
 });
+
+test('capsule receives live and average generation speed end-to-end from Hub through capsuleView', async t => {
+  const f = await hostFixture(t);
+  const page = f.host.add('live-speed', '/c/speed-chat');
+  try {
+    f.hub.store.createJob({ jobId: 'speed-live', conversationId: 'speed-chat', model: 'stepfun/step-5', reasoningEffort: 'xhigh', prompt: 'speed check' });
+    f.hub.store.updateActiveJob('speed-live', {
+      phase: 'streaming',
+      lastStreamMono: Date.now(),
+      speed: { liveTokPerSec: 131.3, avgTokPerSec: 94.6, peakTokPerSec: 140.2 },
+    });
+    await f.injector.syncNow();
+    assert.ok(page.shadow, f.host.errors.join('\n'));
+    const speedNode = page.shadow.getElementById('cap-speed');
+    assert.equal(speedNode.hidden, false);
+    assert.equal(speedNode.textContent, '131 t/s');
+    // Once streaming pauses past the 3s idle window, liveTokPerSec drops to 0 and capsule falls back to avgTokPerSec instead of 0 t/s.
+    f.hub.store.updateActiveJob('speed-live', { lastStreamMono: Date.now() - 5000 });
+    await f.injector.syncNow();
+    assert.equal(speedNode.textContent, '94.6 t/s');
+  } finally { await f.close(); }
+});

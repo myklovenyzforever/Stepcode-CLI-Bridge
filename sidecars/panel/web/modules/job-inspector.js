@@ -126,10 +126,10 @@ function jobMetadata(job) {
     ['选择来源', ({ agent_auto: '按需分配', ui_lock: '面板设置', user_forced: '本次指定', merged: '合并配置' })[job.selectionSource]],
     ['执行权限', job.legacySandboxNeedsConfirm ? '旧权限待确认' : job.sandbox], ['开始', formatTime(job.createdAt)],
     ['首字耗时', job.ttftMs != null ? (job.ttftMs / 1000).toFixed(1) + ' 秒' : ''],
-    ['输出速度', speed.avgTokPerSec ? speed.avgTokPerSec + ' tok/s' : ''],
+    ['输出速度', speed.liveTokPerSec > 0 ? (speed.avgTokPerSec ? speed.liveTokPerSec + ' tok/s（均速 ' + speed.avgTokPerSec + '）' : speed.liveTokPerSec + ' tok/s') : (speed.avgTokPerSec ? speed.avgTokPerSec + ' tok/s' : '')],
     ['Tokens', usage.totalTokens ?? usage.total], ['输入 / 输出', usage.outputTokens != null ? (usage.inputTokens ?? 0) + ' / ' + usage.outputTokens : ''],
     ['缓存命中', usage.cachedInputTokens ?? usage.cacheReadTokens], ['上下文', context?.percent != null ? context.percent + '%' : ''],
-    ['费用', typeof cost === 'number' ? String(cost) + ' ' + (usage.costCurrency || usage.cost?.currency || '') : ''],
+    ['费用', typeof cost === 'number' ? (cost === 0 && Number(usage.totalTokens ?? usage.outputTokens ?? 0) > 0 ? '按额度池计费' : [String(cost), usage.costCurrency || usage.cost?.currency || ''].filter(Boolean).join(' ')) : ''],
     ['中止原因', job.cancelReason], ['归档错误', job.archiveError]
   ];
   const list = el('dl');
