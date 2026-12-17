@@ -127,7 +127,7 @@ namespace StepCode {
       scale = GetDpiForWindow(owner) / 96f;
       int w = Math.Min(bounds.right - (int)(421 * scale), (int)Math.Ceiling(desired * scale));
       int h = (int)(25 * scale), x = bounds.right - (int)(151 * scale) - w, y = (int)(5.5 * scale);
-      if (w < 150 * scale) { Hide(); return; }
+      if (w < MinimumWidth * scale) { Hide(); return; }
       bool changed = w != width || h != height || x != left || y != top;
       width = w; height = h; left = x; top = y;
       if (Handle == IntPtr.Zero) {
@@ -148,6 +148,7 @@ namespace StepCode {
     const int SwitchEnd = 34, ModelStart = 54, DividerGap = 8;
     int desired, effortWidth, runWidth, quotaWidth, hover;
     bool Classic { get { return view.style == "agy"; } }
+    int MinimumWidth { get { return Classic || quotaWidth > 0 ? 150 : 112; } }
     static Font Face(bool strong) {
       return new Font(strong ? "Segoe UI Semibold" : "Segoe UI", strong ? 12.5f : 12f, FontStyle.Regular, GraphicsUnit.Pixel);
     }
@@ -161,16 +162,17 @@ namespace StepCode {
       using (var regular = Face(false))
       using (var strong = Face(true)) {
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-        int model = Math.Min(174, Measure(g, strong, view.model));
+        int model = Math.Min(116, Measure(g, strong, view.model));
         effortWidth = Math.Min(86, Measure(g, regular, view.effort)) + 6;
         runWidth = view.job == "" ? 0 : Math.Min(138, Measure(g, regular, view.job)) + 9;
-        quotaWidth = Math.Min(80, Measure(g, regular, view.quota)) + 34;
-        desired = Math.Max(154, ModelStart + model + effortWidth + runWidth + DividerGap + quotaWidth);
+        quotaWidth = String.IsNullOrEmpty(view.quota) ? 0 : Math.Min(80, Measure(g, regular, view.quota)) + 34;
+        desired = Math.Max(MinimumWidth, ModelStart + model + effortWidth + runWidth + DividerGap + quotaWidth);
       }
     }
     int Zone(int x) {
       if (x < (Classic ? 40 : SwitchEnd)) return 1;
-      return x >= (int)(width / scale) - (Classic ? 51 : quotaWidth) ? 3 : 2;
+      int refresh = Classic ? 51 : quotaWidth;
+      return refresh > 0 && x >= (int)(width / scale) - refresh ? 3 : 2;
     }
     void Hover() {
       var cursor = Cursor.Position;
@@ -179,26 +181,15 @@ namespace StepCode {
         ? Zone((int)(pt.X / scale)) : 0;
       if (hover != zone) { hover = zone; InvalidateRect(Handle, IntPtr.Zero, false); }
     }
-    static void Text(Graphics g, string value, Font face, Color color, int x, int w, float offsetY = 0) {
+    static void Text(Graphics g, string value, Font face, Color color, int x, int w) {
       if (w < 1) return;
       using (var brush = new SolidBrush(color))
       using (var fmt = new StringFormat(StringFormat.GenericTypographic)) {
         fmt.FormatFlags = StringFormatFlags.NoWrap;
         fmt.LineAlignment = StringAlignment.Center;
         fmt.Trimming = StringTrimming.EllipsisCharacter;
-        g.DrawString(value, face, brush, new RectangleF(x, offsetY, w, 25), fmt);
+        g.DrawString(value, face, brush, new RectangleF(x, 0, w, 25), fmt);
       }
-    }
-    void DrawEffort(Graphics g, Font font, Color color, int x, int w) {
-      if (!view.effort.EndsWith("max", StringComparison.Ordinal)) {
-        Text(g, view.effort, font, color, x, w);
-        return;
-      }
-      // Center the lowercase glyphs without lifting the optional 按需≤ prefix.
-      string prefix = view.effort.Substring(0, view.effort.Length - 3);
-      int start = Measure(g, font, prefix);
-      if (start > 0) Text(g, prefix, font, color, x, start);
-      Text(g, "max", font, color, x + start, w - start, -2.3f);
     }
     void PaintCodex(Graphics g, int w) {
       Color ink = ColorTranslator.FromHtml(view.dark ? "#f3f3f3" : "#212121");
@@ -227,8 +218,9 @@ namespace StepCode {
         int effort = end - ModelStart - run - effortWidth >= 32 ? effortWidth : 0;
         int labelEnd = end - effort - run;
         Text(g, view.model, strong, ink, ModelStart, labelEnd - ModelStart);
-        if (effort > 0) DrawEffort(g, regular, muted, labelEnd + 5, effort - 4);
+        if (effort > 0) Text(g, view.effort, regular, muted, labelEnd + 5, effort - 4);
         if (run > 0) Text(g, view.job, regular, active, end - run + 7, run - 6);
+        if (quotaWidth == 0) return;
         soft.StartCap = soft.EndCap = LineCap.Round;
         g.DrawLine(border, divider, 6, divider, 19);
         int pct = 0, qx = divider + 9;

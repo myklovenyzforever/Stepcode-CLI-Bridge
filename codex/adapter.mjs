@@ -75,7 +75,8 @@ export function capsuleView(state, uiStyle) {
     effort: !job && eff.agentAutoReasoningEffort ? '按需≤' + (eff.maxAutoReasoningEffort || 'max') :
       job?.reasoningEffort || eff.reasoningEffort || '默认',
     job: job ? sec + 's · ' + Number(speed).toFixed(1) + ' t/s' : '',
-    quota: q.error ? '异常' : q.unlimited ? '无限' : pct != null ? pct + '%' : String(q.remaining ?? '--'),
+    quota: uiStyle !== 'agy' && q.quotaStatus === 'no_cost_endpoint' ? '' :
+      q.error ? '异常' : q.unlimited ? '无限' : pct != null ? pct + '%' : String(q.remaining ?? '--'),
     theme: state.settings.uiTheme || 'auto', dark: state.settings.uiTheme === 'dark',
   };
 }
@@ -201,7 +202,7 @@ export function attachCodex(hub, lifetime = 'mcp') {
       if (!running || selection.snapshot !== target) return;
       const view = { ...capsuleView(snapshot, saved.uiStyle), busy };
       if (!cid) Object.assign(view, { enabled: false, model: target.reason === 'ambiguous' ? '同名对话' : '等待对话',
-        effort: '—', quota: '--', job: '' });
+        effort: '—', quota: view.style === 'agy' ? '--' : '', job: '' });
       state.uiStyle = view.style;
       if (JSON.stringify(view) !== JSON.stringify(lastView)) {
         if (view.cid !== lastView?.cid || view.enabled !== lastView?.enabled) viewId = randomUUID();

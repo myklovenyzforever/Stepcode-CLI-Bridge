@@ -394,6 +394,19 @@ test('Codex child control reflects the scoped access, quota, visibility, model a
   assert.equal(capsuleView(state).visible, false);
 });
 
+test('Codex hides unavailable quota controls but preserves zero, retry, and classic mode', () => {
+  const state = { conversationId: 'chat', settings: { enableWindowOverlay: true }, stepcodeAccess: { enabled: true },
+    effectiveDefaults: { model: 'stepfun/step-5', reasoningEffort: 'max' }, activeJobs: [],
+    quota: { quotaStatus: 'no_cost_endpoint' } };
+  const view = capsuleView(state);
+  assert.deepEqual([view.model, view.effort, view.quota], ['step-5', 'max', '']);
+  assert.equal(capsuleView(state, 'agy').quota, '--');
+  for (const [quota, expected] of [
+    [{ primary: { remainingPercent: 0 } }, '0%'], [{ remaining: 0 }, '0'],
+    [{ unlimited: true }, '无限'], [{ error: 'timeout' }, '异常'], [{ pending: true }, '--'],
+  ]) assert.equal(capsuleView({ ...state, quota }).quota, expected);
+});
+
 const chatA = '11111111-1000-4000-8000-000000000001';
 const chatB = '11111111-1000-4000-8000-000000000002';
 

@@ -1,6 +1,6 @@
 {
   "name": "stepcode-cli-bridge",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "Connect MCP agents to StepCode CLI with a Windows Codex toolbar capsule, in-app side panel, optional desktop controls and Antigravity support.",
   "type": "module",
   "license": "MIT",

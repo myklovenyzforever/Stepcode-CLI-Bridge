@@ -2,6 +2,11 @@
 
 All notable changes to **Stepcode-CLI-Bridge** are documented in this file.
 
+## [3.2.1] - 2026-12-17
+
+- Windows Codex 胶囊统一绘制思考档位文字，取消 `max` 的单独上移。长模型名超出宽度后以省略号收尾。
+- 未配置额度接口时收起额度区和刷新按钮。零余额、查询异常及 AGY 经典样式的显示保持不变。
+
 ## [3.2.0] - 2026-12-17
 
 - Windows Codex 胶囊和右侧面板自动跟随当前聊天，以本机对话索引中的 ID 隔离权限、配置、任务及上下文。
