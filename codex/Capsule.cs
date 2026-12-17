@@ -116,7 +116,7 @@ namespace StepCode {
       Report("visible " + owner + " " + left + " " + top + " " + width + " " + height + (front == owner ? " active" : " inactive"));
     }
     // Layout is in logical pixels. Paint and hit testing share the same three zones.
-    const int SwitchEnd = 34, ModelStart = 54;
+    const int SwitchEnd = 34, ModelStart = 54, DividerGap = 8;
     int desired, effortWidth, runWidth, quotaWidth, hover;
     bool Classic { get { return view.style == "agy"; } }
     static Font Face(bool strong) {
@@ -136,7 +136,7 @@ namespace StepCode {
         effortWidth = Math.Min(86, Measure(g, regular, view.effort)) + 6;
         runWidth = view.job == "" ? 0 : Math.Min(138, Measure(g, regular, view.job)) + 9;
         quotaWidth = Math.Min(80, Measure(g, regular, view.quota)) + 34;
-        desired = Math.Max(154, ModelStart + model + effortWidth + runWidth + 20 + quotaWidth);
+        desired = Math.Max(154, ModelStart + model + effortWidth + runWidth + DividerGap + quotaWidth);
       }
     }
     int Zone(int x) {
@@ -150,15 +150,26 @@ namespace StepCode {
         ? Zone((int)(pt.X / scale)) : 0;
       if (hover != zone) { hover = zone; InvalidateRect(Handle, IntPtr.Zero, false); }
     }
-    static void Text(Graphics g, string value, Font face, Color color, int x, int w) {
+    static void Text(Graphics g, string value, Font face, Color color, int x, int w, float offsetY = 0) {
       if (w < 1) return;
       using (var brush = new SolidBrush(color))
       using (var fmt = new StringFormat(StringFormat.GenericTypographic)) {
         fmt.FormatFlags = StringFormatFlags.NoWrap;
         fmt.LineAlignment = StringAlignment.Center;
         fmt.Trimming = StringTrimming.EllipsisCharacter;
-        g.DrawString(value, face, brush, new RectangleF(x, 0, w, 25), fmt);
+        g.DrawString(value, face, brush, new RectangleF(x, offsetY, w, 25), fmt);
       }
+    }
+    void DrawEffort(Graphics g, Font font, Color color, int x, int w) {
+      if (!view.effort.EndsWith("max", StringComparison.Ordinal)) {
+        Text(g, view.effort, font, color, x, w);
+        return;
+      }
+      // Center the lowercase glyphs without lifting the optional 按需≤ prefix.
+      string prefix = view.effort.Substring(0, view.effort.Length - 3);
+      int start = Measure(g, font, prefix);
+      if (start > 0) Text(g, prefix, font, color, x, start);
+      Text(g, "max", font, color, x + start, w - start, -2.3f);
     }
     void PaintCodex(Graphics g, int w) {
       Color ink = ColorTranslator.FromHtml(view.dark ? "#f3f3f3" : "#212121");
@@ -182,15 +193,14 @@ namespace StepCode {
         g.FillEllipse(view.dark ? Brushes.White : Brushes.Black, 35, 5, 15, 15);
         foreach (var p in new[] { new Point(41,8), new Point(45,8), new Point(41,11), new Point(41,14), new Point(38,14) })
           g.FillRectangle(view.dark ? Brushes.Black : Brushes.White, p.X,p.Y,2.5f,2.5f);
-        int divider = w - quotaWidth, end = divider - 19;
+        int divider = w - quotaWidth, end = divider - DividerGap;
         int run = end - ModelStart - runWidth - effortWidth >= 38 ? runWidth : 0;
         int effort = end - ModelStart - run - effortWidth >= 32 ? effortWidth : 0;
         int labelEnd = end - effort - run;
         Text(g, view.model, strong, ink, ModelStart, labelEnd - ModelStart);
-        if (effort > 0) Text(g, view.effort, regular, muted, labelEnd + 5, effort - 4);
+        if (effort > 0) DrawEffort(g, regular, muted, labelEnd + 5, effort - 4);
         if (run > 0) Text(g, view.job, regular, active, end - run + 7, run - 6);
         soft.StartCap = soft.EndCap = LineCap.Round;
-        g.DrawLines(soft, new[] { new Point(divider-14,11), new Point(divider-11,14), new Point(divider-8,11) });
         g.DrawLine(border, divider, 6, divider, 19);
         int pct = 0, qx = divider + 9;
         bool known = view.quota.EndsWith("%") && Int32.TryParse(view.quota.TrimEnd('%'), out pct);
