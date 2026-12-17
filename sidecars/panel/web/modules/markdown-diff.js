@@ -23,7 +23,7 @@ function safeHref(raw) {
 // Build nodes directly. Even markup inside a link label, a fence or a table cell is text.
 function inline(parent, source, depth = 0) {
   if (depth >= 8) { parent.append(source); return; }
-  const tokens = /(\x60+)([^\x60\n]+?)\1|(!?)\[([^\]\n]+)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)|(\*\*|__)(?=\S)(.+?)\6|(\*|_)(?=\S)(.+?)\8/g;
+  const tokens = /(\x60+)([^\x60\n]+?)\1|(!?)\[([^\]\n]+)\]\(([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\)|(\*\*?)(?=\S)(.+?)\6|(?<![\p{L}\p{N}_])(__?)(?=\S)(.+?)\8(?![\p{L}\p{N}_])/gu;
   let end = 0;
   for (const match of source.matchAll(tokens)) {
     parent.append(source.slice(end, match.index));
@@ -35,7 +35,7 @@ function inline(parent, source, depth = 0) {
       inline(label, match[4], depth + 1);
       parent.append(label);
     } else {
-      const node = el(match[6] ? 'strong' : 'em');
+      const node = el((match[6] || match[8]).length === 2 ? 'strong' : 'em');
       inline(node, match[7] ?? match[9], depth + 1);
       parent.append(node);
     }

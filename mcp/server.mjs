@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /** Stepcode-CLI-Bridge. Standard newline-delimited MCP or a single JSON call. */
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { BRIDGE_INFO, isAntigravity, REASONING_EFFORTS, SANDBOX_MODES } from '../lib/paths.mjs';
 import { HubClient } from './hub-client.mjs';
+import { desktopStatus, files, focusConversation, launchDesktop } from '../desktop/launcher.mjs';
 
 const sidecar = isAntigravity();
+let hostName = 'CLI';
 const defaultConversation = process.env.STEPCODE_BRIDGE_CONVERSATION_ID?.trim()
   || process.env.CODEX_THREAD_ID?.trim() || 'mcp-' + randomUUID();
 const origin = {
@@ -166,11 +169,12 @@ const TOOLS = [
   {
     name: 'stepcode_ui',
     description:
-      'Get current conversation permissions, defaults and active jobs. Includes a panel link on supported hosts.',
+      'Get conversation permissions, defaults, jobs and desktop status. Optionally open the local panel.',
     inputSchema: {
       type: 'object',
       properties: {
         ...origin,
+        ...(sidecar ? {} : { openPanel: { type: 'boolean', description: 'Open the enabled local desktop panel at the user’s request.' } }),
       },
       additionalProperties: false,
     },
@@ -213,6 +217,12 @@ async function handleToolCall(name, args = {}) {
   if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
     params.cwd = resolve(args.cwd || '.');
   }
+  if (existsSync(files.desktop) && desktopStatus().enabled) {
+    try {
+      focusConversation(conversationId, hostName, params.cwd || process.cwd());
+      launchDesktop(name === 'stepcode_ui' && args.openPanel === true ? 'panel' : 'auto');
+    } catch (err) { console.error('[desktop]', err.message); }
+  }
   const data = await dispatch(name, params);
   return { conversationId, ...data };
 }
@@ -248,7 +258,7 @@ async function dispatch(name, args) {
       const allActiveJobs = Array.isArray(state.activeJobs) ? state.activeJobs : [];
       const activeJobs = cid ? allActiveJobs.filter((job) => job.conversationId === cid) : allActiveJobs;
       return {
-        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : {}),
+        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : { desktop: desktopStatus() }),
         hubPid: lease.pid,
         stepcodeAccess: state.stepcodeAccess,
         settings: state.settings,
@@ -273,6 +283,13 @@ async function handleJsonRpc(msg) {
 
   try {
     if (method === 'initialize') {
+      hostName = String(params?.clientInfo?.name || 'MCP');
+      if (!sidecar && existsSync(files.desktop)) {
+        try {
+          if (!existsSync(files.current) && desktopStatus().enabled) focusConversation(defaultConversation, hostName, process.cwd());
+          launchDesktop('auto');
+        } catch (err) { console.error('[desktop]', err.message); }
+      }
       const protocolVersion = params?.protocolVersion || '2024-11-05';
       if (hasId) {
         writeResponse({

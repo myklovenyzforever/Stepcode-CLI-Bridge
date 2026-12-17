@@ -1,6 +1,6 @@
 # Stepcode-CLI-Bridge
 
-**v3.0.0** 将本机 StepCode CLI 接到 Codex、支持 stdio MCP 的 Agent，以及能运行命令的工具。支持只读问答、代码审查、授权后的编程、任务跟进、文件切片和线程续接。Antigravity 的原生侧栏与顶栏胶囊作为可选适配保留。
+**v3.1.0** 将本机 StepCode CLI 接到 Codex、支持 stdio MCP 的 Agent，以及能运行命令的工具。支持只读问答、代码审查、授权后的编程、任务跟进、文件切片和线程续接。可选启用独立悬浮胶囊和控制面板，同时保留 Antigravity 原生侧栏与顶栏胶囊。
 
 ## 安装
 
@@ -23,6 +23,28 @@ codex mcp get stepcode
 安装器使用支持 `codex plugin` 命令的 Codex CLI。它按发行清单把文件复制到仓库内的 `.stepcode-local/marketplace`，注册本地插件源，并安装 `stepcode-cli-bridge@stepcode-local`。保留这个目录以便 Codex 刷新。更新源码后重复安装即可。若已有独立注册的同名 MCP 服务，请先核对来源，避免重复安装。
 
 新开 Codex 对话后可以直接说「请用 StepCode 只读审查当前项目的改动，按文件和行号列出问题」。也可以指定插件技能 `$stepcode-cli-bridge:stepcode-bridge`。卸载使用 `node scripts/install.mjs uninstall codex`，对话历史和 StepCode 账户配置会保留。
+
+### 独立悬浮胶囊和控制面板
+
+桌面组件适用于本地 Codex 和其他 MCP 客户端。首次启用运行以下命令，之后每次启动通用 MCP 服务时会自动检查并唤起已启用的桌面组件。无需向宿主页面注入脚本，也无需打开宿主调试端口。
+
+```sh
+node scripts/install.mjs desktop on
+```
+
+- **胶囊**保留原有开关、图标、模型、思考档位和额度。运行任务时会显示计时和输出速度。点击左侧开关可启停所选对话，关闭时会请求取消该对话的进行中任务。点击中间区域打开面板，点击右侧刷新额度。拖动最左侧六个点调整位置，重启后保留偏移。
+- **独立面板**复用工作台、历史、账户与设置。通过顶部下拉框锁定最近的一个 StepCode 对话，选择「自动」恢复跟随最近一次工具调用。切换宿主聊天标签本身不会触发 MCP 通知，操作开关或修改权限前请核对面板里的对话标识。只需让 Agent 调用 `stepcode_models` 即可将对应对话带到前台。若多条聊天共享 MCP 连接，请显式传入不同的 `conversationId`。
+- **窗口跟随**在 Windows 下识别前台 Agent 进程和窗口边界，切换到其他应用时隐藏胶囊。可在面板中改为「始终置顶」。系统不支持跟随或 Windows 窗口监视器不可用时使用独立置顶模式。选择「复位」恢复默认位置。「账户与设置」可选择停靠在窗口顶部或底部。
+- **隐藏和恢复**可按对话操作，也可通过托盘菜单重新显示。关闭面板只隐藏面板窗口。运行 `desktop off` 停用桌面组件并取消随 MCP 自动启动，原有授权和任务记录保留。升级前可先停用，完成安装后重新启用。
+
+| 命令 | 作用 |
+| --- | --- |
+| `node scripts/install.mjs desktop status` | 检查运行时、启用状态、胶囊可见性以及界面实际收到的对话和开关状态 |
+| `node scripts/install.mjs desktop panel` | 打开独立面板 |
+| `node scripts/install.mjs desktop show` | 恢复胶囊显示，保留当前对话的任务授权 |
+| `node scripts/install.mjs desktop off` | 停用桌面组件，保留 MCP 服务 |
+
+首次启用会通过 curl 从 Electron 官方 GitHub Releases 下载匹配系统的 Electron 45.8.1，核对固定 SHA-256 后解压至通用数据目录的 `runtime/`。桌面运行时支持 Windows、macOS 和 Linux 的 x64、arm64 包，解压分别使用 tar.exe、ditto、unzip。仅使用 MCP 或 AGY 适配无需下载。窗口数据保存在本机，面板通过独立应用内协议复用原有 Hub 接口，不新增 Web 监听端口。
 
 ### 其他 Agent
 
@@ -47,7 +69,7 @@ echo '{"conversationId":"review-42","mode":"review","prompt":"只读检查当前
 
 - 通用模式在新的数据目录中默认启用，权限为 `read-only`。优先使用请求的 `conversationId`，其次是非空的 `STEPCODE_BRIDGE_CONVERSATION_ID`、`CODEX_THREAD_ID`，均缺失时为本次 MCP 连接生成随机 ID。每个结果都会返回 ID。多个聊天共用一条连接时，为每个聊天传入独立、稳定的 ID。重连或通过命令行跟进时传回同一 ID。
 - 调用 `stepcode_run` 时建议传项目绝对路径 `cwd`，尤其是从插件目录启动的客户端。相对文件路径按项目目录解析。只读限制 StepCode 的工具能力，`cwd` 不是文件系统隔离边界。仅向受信任的本地 Agent 开放插件。
-- 通用模式下由用户在本地终端管理单个对话权限。将下方示例的 `review-42` 替换为 `stepcode_models` 返回的 ID。关闭对话也会请求取消正在运行的任务。
+- 通用模式下可在独立控制面板或本地终端管理单个对话权限。将下方示例的 `review-42` 替换为 `stepcode_models` 返回的 ID。关闭对话也会请求取消正在运行的任务。
 
 ```sh
 node scripts/install.mjs access review-42 off
@@ -62,6 +84,8 @@ Antigravity 模式仍按显式对话 ID、已登记窗口、唯一匹配的工�
 
 | 变量 | 用途 |
 | --- | --- |
+| `STEPCODE_ELECTRON_ARCHIVE` | 离线安装时指定匹配当前平台的官方 Electron 45.8.1 ZIP 路径，仍执行哈希校验。 |
+| `STEPCODE_BRIDGE_WINDOWS` | Windows 前台窗口进程名列表，不带 .exe，以英文逗号分隔。默认识别 ChatGPT、Codex、Claude、Cursor、Code、Windsurf 和 WindowsTerminal。 |
 | `STEPCODE_BIN` | 指定 CLI 可执行文件或 JS 入口。默认查找 StepCode 配置目录的 `bin/step[.exe]` 和系统 PATH。 |
 | `STEPCODE_HOME` | StepCode 配置目录，默认 `~/.stepcode`。 |
 | `STEP_API_KEY` | 仅官方来源可隐式继承。自定义来源须显式绑定凭据。 |
@@ -109,13 +133,13 @@ defaultThinkingLevel = "max"
 | `read-only`（默认） | 只启用 `read,grep,find,ls`，拒绝非交互式写操作审批。`ask` 和 `review` 始终使用这一档。 |
 | `full-access` | 允许执行命令并自动批准写操作，写入范围可以超出 `cwd`。在当前对话或新对话默认设置里明确选择。 |
 
-读取旧 `workspace-write` 配置时会标记「权限待确认」。执行 `code` 任务会返回 `SANDBOX_CONFIRMATION_REQUIRED`。在侧栏选择任一新档位可完成迁移，单次显式传入 `confirmFullAccess: true` 仅对此次旧配置任务放行。模型锁定项 `uiLockOverride` 与 `forceModel` 仅影响选模和思考档位。
+读取旧 `workspace-write` 配置时会标记「权限待确认」。执行 `code` 任务会返回 `SANDBOX_CONFIRMATION_REQUIRED`。在控制面板选择任一新档位可完成迁移，单次显式传入 `confirmFullAccess: true` 仅对此次旧配置任务放行。模型锁定项 `uiLockOverride` 与 `forceModel` 仅影响选模和思考档位。
 
 worker 按工作目录、权限和账户复用，复用前核对会话身份。池中最多保留三个空闲 worker，空闲二十分钟后回收。已提交的任务发生协议失联时，可从 `unknown_outcome` 的 `recovery` 查看线程，核对工作区后决定是否重试。
 
 ## API 接入与科研计划费用端点说明
 
-在 StepCode CLI 或 Antigravity 侧栏「账户与设置 → 配置服务商」填写 provider、模型 ID、Base URL 和密钥。改动模型来源（协议、主机或端口）时，原绑定未覆盖新来源会返回 `CREDENTIAL_REBIND_REQUIRED`。可为新来源重新提供密钥，或明确更新允许的来源。
+在 StepCode CLI、独立面板或 Antigravity 侧栏「账户与设置 → 配置服务商」填写 provider、模型 ID、Base URL 和密钥。改动模型来源（协议、主机或端口）时，原绑定未覆盖新来源会返回 `CREDENTIAL_REBIND_REQUIRED`。可为新来源重新提供密钥，或明确更新允许的来源。
 
 - 模型凭据优先读取当前服务商在 `models.json` 中的绑定，其次是该服务商在 `auth.json` 中的条目。密钥框留空可保留已有绑定。写入使用带版本记录的多文件事务，失败时核对版本后回滚。启动时发现未完成事务会在诊断中提示。
 - `stepfun` 可在其模型来源下自动查询 `/desk/v2/open/cost`。自定义服务商按账户配置 `costApiUrl`，可单独绑定 `costApiKey`。跨来源发送费用凭据需要对目标来源显式同意。返回值解析 `usage_summary` 和全部 `budget_pool_usages`，常规查询缓存 30 秒。
@@ -151,7 +175,7 @@ node --test tests/bridge.test.mjs
 | `stepcode_wait` | 等待任务，或用 `steer` 与稳定的 `requestId` 追加指令。回执区分排队、已送达、重复、已结束。也可传 `cancel: true`。单次前台等待最多 120 秒。 |
 | `stepcode_read_slice` | 按工作区解析路径，读取带行号的 UTF-8 / UTF-16LE 文本。`maxBytes` 计入行号与换行，`hasMore` 指示还有内容。 |
 | `stepcode_sessions` | 列出会话、预览最近消息、读取、压缩、创建分支或关闭当前对话的线程。 |
-| `stepcode_ui` | 获取当前对话开关、运行任务与 Hub 状态。仅 Antigravity 返回侧栏链接。 |
+| `stepcode_ui` | 获取当前对话开关、运行任务与 Hub 状态。桌面组件已启用时传 `openPanel: true` 可打开独立面板。Antigravity 返回侧栏链接。 |
 
 任务结束时默认返回 `replyPreview`、`outputLength`、变更文件和差异统计。用同一 `conversationId` 和 `jobId` 调用 `stepcode_wait`，按需传 `includeFullOutput: true` 读取已归档正文，或传 `includeDiff: true` 读取逐文件补丁。通用模式同时提供文本 JSON 和 `structuredContent`，Antigravity 的大字段仅出现在 `structuredContent`。归档预算和采集上限可能截断内容。Git 差异比较任务前后的工作树与暂存区，包含这段时间发生的外部修改，`diffAttribution` 会标明观察完整性。
 

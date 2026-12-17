@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "stepcode-cli-bridge",
-  "version": "3.0.0",
-  "description": "Connect Codex and other agents to the local StepCode CLI through stdio MCP. Run tasks, inspect file slices, monitor jobs, and resume threads.",
+  "version": "3.1.0",
+  "description": "Connect Codex and other agents to StepCode CLI via stdio MCP, with an optional floating capsule and desktop control panel.",
   "license": "MIT",
   "repository": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge",
   "keywords": [
@@ -18,14 +18,14 @@
       "interface": {
         "displayName": "Stepcode-CLI-Bridge",
         "shortDescription": "在 Codex 中调用本机 StepCode CLI",
-        "longDescription": "通过 MCP 让 StepCode 进行只读问答、代码审查和授权后的编码。支持跟进后台任务、续接线程和按行读取文件。",
+        "longDescription": "使用 StepCode 进行问答、代码审查和授权后的编程。通过悬浮胶囊与独立面板切换模型、监控任务、查看账户额度及历史记录。",
         "category": "Developer Tools",
         "brandColor": "#2563EB",
         "logo": "./assets/logo.svg",
         "defaultPrompt": [
           "请用 StepCode 只读审查当前项目的改动。",
           "查看 StepCode 的模型和当前权限。",
-          "检查 StepCode 后台任务的进度。"
+          "打开 StepCode 独立控制面板，查看后台任务。"
         ]
       }
     }

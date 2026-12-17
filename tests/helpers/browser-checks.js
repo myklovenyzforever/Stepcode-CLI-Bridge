@@ -182,6 +182,7 @@ async function reader(a, rawPatch) {
   const reply = q('#workbench .reply');
   await wait(() => reply.querySelector('table'), 'full Markdown');
   check(reply.querySelector('h1').textContent === 'Result' && reply.querySelector('strong').textContent === 'strong', 'Markdown heading and strong');
+  check(reply.textContent.includes('STEPCODE_DESKTOP_OK') && reply.querySelectorAll('em')[1]?.textContent === 'text' && reply.querySelectorAll('strong')[1]?.textContent === 'bold', 'preserve underscores inside identifiers');
   check(reply.querySelector('em') && reply.querySelector('li') && reply.querySelector('pre code').textContent === '  sample()', 'Markdown structure');
   check(!reply.querySelector('script, img, [onerror]') && reply.textContent.includes('<script'), 'raw markup must stay text');
   check(reply.querySelectorAll('a').length === 1 && reply.querySelector('a').getAttribute('href') === 'https://example.invalid/', 'URL scheme filtering');

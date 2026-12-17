@@ -3,6 +3,8 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { capsuleWindow } from './helpers/capsule-dom.mjs';
+import { desktopProtocol, placement, rememberScope } from '../desktop/window.mjs';
 import { HttpBridgeServer } from '../lib/http-bridge.mjs';
 import { PLUGIN_ROOT } from '../lib/paths.mjs';
 import { browserReport, systemBrowser } from './helpers/browser.mjs';
@@ -146,7 +148,7 @@ test('system headless browser exercises the live Sidecar and the capsule at meas
   const { jobId: a } = await start('Task A [hold] [keep-running]');
   await until(() => hub.runner.jobs.get(a)?.accepted && hub.store.getActiveJob(a)?.steps.some(s => s.status === 'done' && s.kind === 'tool'), 'first running task');
   const { jobId: b } = await start('Task B [wait-for-start] [hold] [keep-running]');
-  const markdown = ['# Result', '**strong** and *emphasis*', '', '<script type="text/plain">inert marker</script>',
+  const markdown = ['# Result', '**strong** and *emphasis* STEPCODE_DESKTOP_OK _text_ __bold__', '', '<script type="text/plain">inert marker</script>',
     '[unsafe](javascript:void) [allowed](https://example.invalid/)', '', '- item', '', '| key | value |', '| --- | --- |', '| A | B |',
     '', '```js', '  sample()', '```', '', ...Array.from({ length: 14 }, (_, i) => '长回复段落 ' + (i + 1) + '：用于验证顶部和底部快捷箭头滚动控制。')].join('\n');
   const patch = ['diff --git a/file b/file', '--- a/file', '+++ b/file', '@@ -1 +1 @@', '-old', '+' + 'long'.repeat(120),
@@ -204,4 +206,83 @@ test('system headless browser exercises the live Sidecar and the capsule at meas
     assert.ok(report.normal >= 6.5 && report.hover >= 8);
     t.diagnostic('Chromium ' + report.browser + ' · 9 layouts · dark primary ' + report.normal.toFixed(2) + ':1 / hover ' + report.hover.toFixed(2) + ':1');
   } finally { releaseSnapshots?.(); await panel.close(); }
+});
+
+test('Desktop renderer loads the shared overlay and all panel views through a private origin', async () => {
+  const calls = [];
+  const handler = desktopProtocol({ callApi: async (path, options) => {
+    calls.push({ path, ...options });
+    if (path === '/api/run') throw Object.assign(new Error('denied'), { statusCode: 403, errorCode: 'STEPCODE_DISABLED' });
+    return { ok: true };
+  } });
+  const request = (path, opts) => handler(new Request('stepbridge://app' + path, opts));
+  const panel = await request('/');
+  assert.match(panel.headers.get('Content-Security-Policy'), /connect-src 'self'/);
+  const html = await panel.text();
+  assert.ok(html.includes('/desktop.js') && html.includes('/app.js') && !html.includes('/preload.js'));
+  const script = await (await request('/app.js')).text();
+  for (const name of moduleNames) assert.ok(script.includes('/modules/' + name));
+  assert.match(await (await request('/capsule')).text(), /capsule\.js/);
+  assert.equal(await (await request('/capsule.js')).text(), read('sidecars/panel/overlay-client.js'));
+  for (const url of ['stepbridge://other/api/state', 'https://app/api/state']) {
+    assert.equal((await handler(new Request(url))).status, 403);
+  }
+  for (const path of ['/api/unlisted', '/api/settings', '/ui-session.json', '/../../plugin.json']) {
+    assert.equal((await request(path)).status, 404);
+  }
+  assert.equal(calls.length, 0);
+  const body = { conversationId: 'chat & 1', enabled: false };
+  await request('/api/state?conversationId=chat%20%26%201');
+  await request('/api/access', { method: 'POST', body: JSON.stringify(body) });
+  assert.deepEqual(calls.map(c => [c.method, c.path]), [['GET', '/api/state?conversationId=chat+%26+1'], ['POST', '/api/access']]);
+  assert.deepEqual(calls[1].body, body);
+  const error = await request('/api/run', { method: 'POST', body: '{}' });
+  assert.equal(error.status, 403);
+  assert.equal((await error.json()).errorCode, 'STEPCODE_DISABLED');
+});
+
+test('Desktop clamps both docks to the current display and keeps independent recent conversations', () => {
+  const work = { x: -1600, y: -100, width: 1600, height: 900 }, size = { width: 304, height: 32 };
+  const host = { x: -1300, y: 20, width: 1000, height: 650 };
+  assert.deepEqual(placement(host, work, size), { x: -952, y: 26, ...size });
+  assert.deepEqual(placement(host, work, size, { x: 120, y: 3 }, true), { x: -832, y: 627, ...size });
+  assert.deepEqual(placement(host, work, size, { x: 9999, y: -9999 }), { x: -304, y: -100, ...size });
+  let recent = [];
+  for (let n=0; n<35; n++) recent = rememberScope(recent, { conversationId: 'id-' + n, cwd: 'same' });
+  recent = rememberScope(recent, { conversationId: 'id-10', cwd: 'changed' });
+  assert.equal(recent.length, 30);
+  assert.equal(recent[0].cwd, 'changed');
+  assert.equal(recent[1].conversationId, 'id-34');
+  assert.equal(recent.filter(i => i.conversationId === 'id-10').length, 1);
+  const pinned = recent.at(-1);
+  const next = rememberScope(recent, { conversationId: 'overflow' }, pinned.conversationId);
+  assert.ok(next.includes(pinned));
+});
+
+test('Desktop capsule applies the current scope and reports the rendered switch after every change', () => {
+  const page = capsuleWindow('stepbridge://app/capsule?conversationId=first');
+  const events = [];
+  let send;
+  Object.assign(Object.getPrototypeOf(page.document.body), {
+    append(node) { this.appendChild(node); },
+    prepend(node) { this.insertBefore(node, this.firstElementChild); },
+  });
+  Object.assign(page.context, {
+    URLSearchParams, matchMedia: () => ({ matches: false }), ResizeObserver: class { observe() {} },
+    stepcodeDesktop: { command: (...args) => events.push(args), listen: fn => { send = fn; } },
+  });
+  page.evaluate(read('desktop/client.js'));
+  page.context.__AGYStepCodeBridgeConfig.brandSvg = read('assets/logo.svg');
+  page.evaluate(read('sidecars/panel/overlay-client.js'));
+  try {
+    const get = id => page.shadow.getElementById(id);
+    for (const [conversationId, enabled, stateVersion] of [['first', true, 70], ['second', false, 1], ['first', true, 71]]) {
+      send({ state: { conversationId, stateVersion, stepcodeAccess: { enabled }, activeJobs: [], settings: {} } });
+      assert.equal(get('cap-switch').getAttribute('aria-checked'), String(enabled));
+      assert.ok(get('cap-btn').title.includes(conversationId));
+      assert.deepEqual(JSON.parse(JSON.stringify(events.at(-1))), ['drawn', { conversationId, enabled }]);
+    }
+    get('cap-btn').click();
+    assert.equal(events.at(-1)[0], 'panel');
+  } finally { page.overlay.dispose(); }
 });

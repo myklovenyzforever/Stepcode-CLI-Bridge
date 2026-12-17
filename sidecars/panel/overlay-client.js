@@ -25,6 +25,7 @@
     editing_files: '修改文件', responding: '回复中', finalizing: '收尾中', cancelling: '中止中' };
 
   function getCurrentConversationId() {
+    if (cfg.desktop) return cfg.desktop.conversationId;
     const path = window.location.hash?.startsWith('#/') ? window.location.hash.slice(1).split(/[?#]/)[0] : window.location.pathname;
     const match = path.match(/^\/c\/([^/]+)\/?$/i);
     try { return match ? decodeURIComponent(match[1]) : null; } catch { return null; }
@@ -56,6 +57,7 @@
   }
 
   function callViaCdp(path, body) {
+    if (cfg.desktop) return cfg.desktop.post(path, body);
     return new Promise((resolve, reject) => {
       const id = uid();
       const timer = setTimeout(() => {
@@ -93,6 +95,7 @@
 
 
   async function openRightSidebar() {
+    if (cfg.desktop) return cfg.desktop.openPanel();
     if (openingSidebar || disposed) return;
     const cid = getCurrentConversationId();
     openingSidebar = true;
@@ -212,6 +215,7 @@
     }
   }
   function detectTheme() {
+    if (cfg.desktop) return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     try {
       const html = document.documentElement;
       const body = document.body;
@@ -300,6 +304,7 @@
   }
   const el = id => shadow.getElementById(id);
   const root = el('root');
+  if (cfg.desktop) cfg.desktop.decorate(shadow, el('cap-wrap'));
 
   const portal = document.createElement('div');
   portal.id = PORTAL_ID;
@@ -316,6 +321,7 @@
     if (toast.activeElement !== undoButton) toastTimer = setTimeout(clearToast, 9000);
   }
   function showToast(message, undo) {
+    if (cfg.desktop) return cfg.desktop.notice(message);
     clearToast();
     toastUndo = undo || null;
     document.body.appendChild(portal);
@@ -403,6 +409,10 @@
   }
 
   function layout() {
+    if (cfg.desktop) {
+      if (!capsuleHost.isConnected) document.body.appendChild(capsuleHost);
+      return;
+    }
     if (disposed || !ready || hidden()) {
       capsuleHost.remove();
       removeEmptySlot();
@@ -599,7 +609,7 @@
     el('cap-speed').hidden = !active;
     if (active) text('cap-speed', formatSpeed(job));
     const button = el('cap-btn');
-    button.title = [cid ? '打开右侧 Stepcode-CLI-Bridge 面板' : '发送首条消息后可打开右侧 Stepcode-CLI-Bridge 面板',
+    button.title = [cfg.desktop ? '打开独立控制面板 · ' + cid : cid ? '打开右侧 Stepcode-CLI-Bridge 面板' : '发送首条消息后可打开右侧 Stepcode-CLI-Bridge 面板',
       '模型：' + (autoModel ? '按需分配' : rawModel),
       '思考档位：' + effortText,
       active && ('状态：' + phase + ' · ' + formatSpeed(job)),
@@ -695,7 +705,7 @@
       delete window[GLOBAL_KEY];
     }
   }
-  const self = { instanceId, ownerId, version:cfg.version || '3.0.0', isOpen:() => false,
+  const self = { instanceId, ownerId, version:cfg.version || '3.1.0', isOpen:() => false,
     hide:() => visibility({ ...scope(), scope:cid ? 'conversation' : 'draft', visible:false }),
     getState:() => state, updateState, deliverRpcResponses, dispose, destroy:dispose };
   window[GLOBAL_KEY] = self;

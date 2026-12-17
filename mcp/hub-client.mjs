@@ -144,7 +144,8 @@ export class HubClient {
     const daemonAlreadyStarting = lock?.pid && isProcessAlive(lock.pid) && this.ownerDiagnosis?.reason !== 'pid_reused';
     if (!daemonAlreadyStarting) {
       const daemonPath = join(PLUGIN_ROOT, 'bridge-daemon.mjs');
-      const child = spawn(process.execPath, [daemonPath], {
+      const node = process.versions.electron ? process.env.STEPCODE_BRIDGE_NODE : process.execPath;
+      const child = spawn(node, [daemonPath], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,

@@ -12,7 +12,7 @@ description: Use Stepcode-CLI-Bridge when the user requests StepCode CLI tasks, 
 
 ## 查询和运行
 
-`stepcode_models` 默认返回授权和有效参数。传 `compact: false` 获取模型及账户额度，`forceRefresh: true` 刷新。用 `providersSummary` 查看各账户的 `quotaStatus`、`pools` 和 `checkedAt`。`stepcode_ui` 查询运行状态，Antigravity 还会返回侧栏入口。
+`stepcode_models` 默认返回授权和有效参数。传 `compact: false` 获取模型及账户额度，`forceRefresh: true` 刷新。用 `providersSummary` 查看各账户的 `quotaStatus`、`pools` 和 `checkedAt`。用 `stepcode_ui` 查询运行状态。用户要求打开面板时，若本机已启用桌面组件，传 `openPanel: true` 和当前 `conversationId`。独立胶囊和面板默认跟随最近一次工具调用，可通过面板下拉框锁定。Antigravity 会返回侧栏入口。
 
 ```json
 {

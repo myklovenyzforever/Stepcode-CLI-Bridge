@@ -1,7 +1,7 @@
 {
   "name": "stepcode-cli-bridge",
-  "version": "3.0.0",
-  "description": "Connect Codex and other agents to the local StepCode CLI through stdio MCP. Run tasks, inspect file slices, monitor jobs, and resume threads.",
+  "version": "3.1.0",
+  "description": "Connect Codex and other agents to StepCode CLI via stdio MCP, with an optional floating capsule and desktop control panel.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,8 @@
     "install-plugin": "node scripts/install.mjs install",
     "doctor": "node scripts/install.mjs doctor",
     "install-codex": "node scripts/install.mjs install codex",
-    "start": "node mcp/server.mjs"
+    "start": "node mcp/server.mjs",
+    "desktop": "node scripts/install.mjs desktop"
   },
   "bin": {
     "stepcode-cli-bridge": "mcp/server.mjs"
@@ -52,6 +53,7 @@
     "mcp_config.json",
     "CHANGELOG.md",
     "tests/*.mjs",
-    "tests/helpers"
+    "tests/helpers",
+    "desktop"
   ]
 }

@@ -306,7 +306,7 @@ test('stdio MCP, Sidecar and authenticated daemon agree on v2, compact dispatch,
   git(f.work, 'init', '-q');
   const peer = attach();
   const version = (await peer.rpc('initialize', {})).serverInfo.version;
-  assert.equal(version, '3.0.0');
+  assert.equal(version, '3.1.0');
   assert.equal(isCompatibleHubVersion('2.0.1'), true);
   assert.equal(isCompatibleHubVersion('2.2.0'), true);
   assert.equal(isCompatibleHubVersion('2.9.9', 2), true);
@@ -441,7 +441,13 @@ test('Portable MCP isolates callers, resolves each cwd, and honors per-chat poli
   const result = await b.ok('stepcode_wait', request);
   assert.equal(result.structuredContent.status, 'completed');
   assert.ok(JSON.parse(result.content[0].text).response.includes('test'));
-  const ui = (await b.ok('stepcode_ui', {})).structuredContent;
+  // The host records only the selected scope. It must not install a missing runtime.
+  assert.equal(existsSync(join(f.data, 'ui-current.json')), false);
+  write(join(f.data, 'ui-desktop.json'), { enabled: true });
+  const ui = (await b.ok('stepcode_ui', { openPanel: true })).structuredContent;
+  assert.deepEqual(ui.desktop, { enabled: true, installed: false, running: false });
+  assert.equal(json(join(f.data, 'ui-current.json')).conversationId, second.conversationId);
+  assert.equal(existsSync(join(f.data, 'runtime')), false);
   assert.equal(ui.conversationId, second.conversationId);
   assert.equal(ui.sidecarLink, undefined);
   const again = attach(other, { STEPCODE_BRIDGE_CONVERSATION_ID: second.conversationId });

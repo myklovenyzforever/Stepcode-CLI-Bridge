@@ -123,7 +123,7 @@ async function visibility(payload, owner, undo = false) {
   if (owner !== scope) return;
   const applied = result.appliedScope || payload.scope, label = scopeNames[applied];
   const action = (result.visible ?? payload.visible) ? '显示' : '隐藏';
-  const note = action === '显示' && result.effectiveVisible === false ? '（所有窗口当前仅使用侧栏）' : '';
+  const note = action === '显示' && result.effectiveVisible === false ? (window.stepcodeDesktop ? '（所有窗口的胶囊已隐藏）' : '（所有窗口当前仅使用侧栏）') : '';
   toast((undo ? '已撤销，' : '已') + action + label + '的胶囊' + note,
     !undo && result.undoPayload ? () => visibility(result.undoPayload, owner, true) : null);
   await sync.refresh();

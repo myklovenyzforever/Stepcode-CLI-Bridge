@@ -16,6 +16,7 @@ const plugins = agy ? resolve(resolveGeminiBaseDir(), 'config', 'plugins')
   : host === 'codex' ? join(marketplace, 'plugins') : join(resolveBridgeDataDir(), 'plugins');
 const target = join(plugins, pluginName);
 const required = [
+  'desktop/launcher.mjs', 'desktop/main.mjs', 'desktop/preload.cjs', 'desktop/client.js', 'desktop/host.ps1', 'desktop/window.mjs',
   'mcp.json', 'LICENSE', 'CHANGELOG.md', 'README.md', 'package.json', 'plugin.json', 'mcp_config.json', 'assets/logo.svg',
   'bridge-daemon.mjs', 'lib/paths.mjs', 'lib/store.mjs', 'lib/stepcode-client.mjs', 'lib/stepcode-config.mjs',
   'lib/stepcode-quota.mjs', 'lib/job-runner.mjs', 'lib/hub-service.mjs', 'lib/http-bridge.mjs', 'lib/file-tools.mjs',
@@ -37,7 +38,7 @@ function doctor(dir) {
   for (const file of required) if (!existsSync(join(dir, file))) throw new Error(`缺少 ${file}`);
   for (const file of required.filter((name) => name.endsWith('.json'))) JSON.parse(readFileSync(join(dir, file), 'utf8'));
   let count = 0;
-  for (const name of required.filter((p) => /\.m?js$/.test(p))) {
+  for (const name of required.filter((p) => /\.[cm]?js$/.test(p))) {
     const file = join(dir, name);
     const result = spawnSync(process.execPath, ['--check', file], { windowsHide: true, stdio: 'ignore' });
     if (result.status !== 0) throw new Error(`语法检查失败 ${relative(dir, file)}`);
@@ -165,6 +166,10 @@ async function access(conversationId, level) {
 
 try {
   if (action === 'doctor') doctor(PLUGIN_ROOT);
+  else if (action === 'desktop') {
+    const { manageDesktop } = await import('../desktop/launcher.mjs');
+    await manageDesktop(process.argv[3], process.argv[4]);
+  }
   else if (action === 'config') printConfig(PLUGIN_ROOT);
   else if (action === 'access') await access(process.argv[3]?.trim(), process.argv[4]);
   else if (['mcp', 'codex', 'agy'].includes(host) && action === 'install') {
@@ -175,7 +180,7 @@ try {
     else if (agy) console.log('[install] 请在 Antigravity 中重新加载插件。');
     else printConfig(target);
   } else if (['mcp', 'codex', 'agy'].includes(host) && action === 'uninstall') uninstall();
-  else throw new Error('用法：node scripts/install.mjs install|uninstall [mcp|codex|agy] 或 doctor|config|access');
+  else throw new Error('用法：node scripts/install.mjs install|uninstall [mcp|codex|agy] 或 doctor|config|access|desktop');
 } catch (err) {
   console.error(`[${action}] ${err.message}`);
   process.exitCode = 1;

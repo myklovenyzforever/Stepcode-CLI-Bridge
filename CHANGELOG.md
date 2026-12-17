@@ -2,6 +2,14 @@
 
 All notable changes to **Stepcode-CLI-Bridge** are documented in this file.
 
+## [3.1.0] - 2026-12-17
+
+- 新增可选的独立悬浮胶囊和桌面控制面板，Codex 与其他 MCP 客户端可以共用。保留原有 Antigravity 原生侧栏和胶囊。
+- 支持拖动、记忆位置、窗口上下停靠、托盘恢复、置顶及 Windows 前台窗口跟随。
+- 复用原有工作台、历史、账户与设置，以及任务计时、输出速度、额度、模型档位和对话开关。默认跟随最近调用的对话，允许在独立面板中锁定。
+- 提供 `desktop on|off|show|panel|status` 命令及 `stepcode_ui({ openPanel: true })`。桌面组件首次启用后，通用 MCP 服务可自动唤起它。
+- 复用鉴权 Hub，桌面窗口使用隔离的应用内协议。桌面运行时单独下载并校验，MCP 与 AGY 模式继续无需第三方 npm 依赖。
+
 ## [3.0.0] - 2026-12-17
 
 - 更名为 Stepcode-CLI-Bridge，增加 Agent Plugins 清单、Codex 本地插件安装、通用 stdio MCP 配置和单次 JSON 命令。
