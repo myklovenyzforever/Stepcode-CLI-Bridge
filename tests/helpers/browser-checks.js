@@ -144,13 +144,41 @@ async function accountsAndTheme() {
   await wait(async () => (await observations()).defaultProvider === 'step', 'explicit CLI opt-in');
 
   const theme = q('[name=uiTheme]');
-  theme.closest('details').open = true;
+  const style = () => doc().documentElement.dataset.uiStyle;
+  check(style() === 'agy', 'classic defaults outside Codex');
+  async function changeStyle(value) {
+    const button = q('[data-style-choice="' + value + '"]');
+    button.click();
+    await wait(() => style() === value && button.getAttribute('aria-pressed') === 'true', 'style ' + value);
+  }
   async function changeTheme(value) {
     theme.value = value;
     theme.dispatchEvent(new Event('change', { bubbles: true }));
     await wait(() => (doc().documentElement.dataset.theme || 'auto') === value, 'theme ' + value);
   }
   await changeTheme('dark');
+  await changeStyle('codex');
+  check(doc().documentElement.dataset.theme === 'dark', 'style preserved color mode');
+  check(visible(account.querySelector('.quota-usage')) && account.querySelector('.quota-usage').textContent === '已用 19 / 100 CNY', 'quota usage and limit');
+  check(account.querySelector('progress').value === 81 && first.querySelector('progress').value === 0, 'quota meter, including empty account');
+  result.codexContrast = contrast(selected);
+  check(result.codexContrast >= 7, 'Codex primary contrast ' + result.codexContrast);
+  check((await observations()).sandbox === 'read-only', 'style preserved permissions');
+  for (const width of widths) {
+    frame.style.width = width + 'px';
+    for (const name of ['workbench', 'history', 'settings']) {
+      await tab(name);
+      await afterPaint();
+      const root = doc().documentElement;
+      check(style() === 'codex' && root.scrollWidth <= root.clientWidth && doc().body.scrollWidth <= root.clientWidth,
+        'Codex ' + name + ' layout at ' + width);
+      check(q('.topbar-actions').getBoundingClientRect().right <= q('#access').getBoundingClientRect().left + 1,
+        'Codex header overlap at ' + width);
+      result.layouts++;
+    }
+  }
+  await changeStyle('agy');
+  check(!visible(account.querySelector('.quota-meter')), 'classic account display');
   result.normal = contrast(selected);
   // DOM-generated mouse events cannot activate :hover. Add a class alias to each actual
   // hover selector in place, preserving its cascade and specificity without copying colors.

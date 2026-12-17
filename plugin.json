@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "stepcode-cli-bridge",
-  "version": "3.1.1",
+  "version": "3.1.2",
   "description": "Connect MCP agents to StepCode CLI with a Windows Codex toolbar capsule, in-app side panel, optional desktop controls and Antigravity support.",
   "license": "MIT",
   "repository": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge",

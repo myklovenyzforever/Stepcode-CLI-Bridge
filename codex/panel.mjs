@@ -35,7 +35,7 @@ export async function startPanel(hub, scope) {
           res.setHeader('Content-Type', 'application/json');
           return finish(200, JSON.stringify(scope.read()));
         }
-        if (!path.startsWith('/api/') && path !== '/pin') return finish(404);
+        if (!path.startsWith('/api/') && !(req.method === 'POST' && ['/pin', '/style'].includes(path))) return finish(404);
       }
       let body;
       if (req.method === 'POST') {
@@ -48,6 +48,12 @@ export async function startPanel(hub, scope) {
           chunks.push(part);
         }
         body = Buffer.concat(chunks);
+        if (path === '/style') {
+          const { uiStyle } = JSON.parse(body);
+          if (!['agy', 'codex'].includes(uiStyle)) return finish(400);
+          scope.style(uiStyle);
+          return finish(204);
+        }
         if (path === '/pin') return finish(scope.pin(JSON.parse(body).conversationId) ? 204 : 400);
       }
       const result = await route(new Request('stepbridge://app' + path + url.search, { method: req.method, body }));

@@ -169,7 +169,20 @@ function header() {
   toggle.setAttribute('aria-label', capsuleLabel);
 }
 
+function applyStyle() {
+  const style = window.stepcodeCodex ? window.sidecar.uiStyle || 'codex' : state.settings?.uiStyle || 'agy';
+  document.documentElement.dataset.uiStyle = style;
+  for (const button of document.querySelectorAll('[data-style-choice]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.styleChoice === style));
+  }
+}
+window.addEventListener('stepcode-style', () => {
+  applyStyle();
+  if (view === 'settings' && state.settings) views.settings.update(state);
+});
+
 function applyTheme() {
+  applyStyle();
   const pref = state.settings?.uiTheme;
   if (pref === 'light' || pref === 'dark') document.documentElement.dataset.theme = pref;
   else {

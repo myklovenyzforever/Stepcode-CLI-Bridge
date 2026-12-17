@@ -204,9 +204,9 @@ test('system headless browser exercises the live Sidecar and the capsule at meas
     const report = await browserReport(exe, panel.url + '/harness', reported);
     assert.equal(report.ok, true, (report.stage || 'startup') + ': ' + (report.error || 'missing result'));
     assert.deepEqual(report.widths, [360, 400, 460]);
-    assert.equal(report.layouts, 9);
+    assert.equal(report.layouts, 18);
     assert.ok(report.normal >= 6.5 && report.hover >= 8);
-    t.diagnostic('Chromium ' + report.browser + ' · 9 layouts · dark primary ' + report.normal.toFixed(2) + ':1 / hover ' + report.hover.toFixed(2) + ':1');
+    t.diagnostic('Chromium ' + report.browser + ' · 18 layouts · Codex primary ' + report.codexContrast.toFixed(2) + ':1 · AGY dark primary ' + report.normal.toFixed(2) + ':1 / hover ' + report.hover.toFixed(2) + ':1');
   } finally { releaseSnapshots?.(); await panel.close(); }
 });
 
@@ -279,7 +279,9 @@ test('Desktop capsule applies the current scope and reports the rendered switch 
   try {
     const get = id => page.shadow.getElementById(id);
     for (const [conversationId, enabled, stateVersion] of [['first', true, 70], ['second', false, 1], ['first', true, 71]]) {
-      send({ state: { conversationId, stateVersion, stepcodeAccess: { enabled }, activeJobs: [], settings: {} } });
+      const uiStyle = enabled ? 'codex' : 'agy';
+      send({ state: { conversationId, stateVersion, stepcodeAccess: { enabled }, activeJobs: [], settings: { uiStyle } } });
+      assert.equal(get('root').dataset.uiStyle, uiStyle);
       assert.equal(get('cap-switch').getAttribute('aria-checked'), String(enabled));
       assert.ok(get('cap-btn').title.includes(conversationId));
       assert.deepEqual(JSON.parse(JSON.stringify(events.at(-1))), ['drawn', { conversationId, enabled }]);
@@ -292,8 +294,9 @@ test('Desktop capsule applies the current scope and reports the rendered switch 
 test('Codex tab requires a single-use ticket and same-origin session on allowlisted routes', async t => {
   const calls = [];
   const current = { conversationId: 'cx-example' };
+  let uiStyle = 'codex';
   const panel = await startPanel({ callApi: async (path, options) => { calls.push(path); return { ok: true }; } },
-    { read: () => ({ current, recent: [current] }), pin: id => id === current.conversationId });
+    { read: () => ({ current, recent: [current], uiStyle }), style: value => { uiStyle = value; }, pin: id => id === current.conversationId });
   t.after(() => panel.close());
   const first = new URL(panel.open());
   const { origin, hash } = new URL(panel.open());
@@ -325,6 +328,14 @@ test('Codex tab requires a single-use ticket and same-origin session on allowlis
   assert.equal((await post('/pin', auth)).status, 400);
   assert.equal((await post('/pin', auth, JSON.stringify(current))).status, 204);
   assert.deepEqual((await (await get('/context', auth)).json()).current, current);
+  assert.equal((await post('/style', {}, '{"uiStyle":"agy"}')).status, 403);
+  assert.equal((await get('/style', auth)).status, 404);
+  assert.equal((await post('/style', auth, '{"uiStyle":"other"}')).status, 400);
+  assert.equal(uiStyle, 'codex');
+  for (const value of ['agy', 'codex']) {
+    assert.equal((await post('/style', auth, JSON.stringify({ uiStyle: value }))).status, 204);
+    assert.equal((await (await get('/context', auth)).json()).uiStyle, value);
+  }
   assert.ok(panel.seen);
   assert.deepEqual(calls, []);
   assert.equal((await get('/api/state?conversationId=cx-example', auth)).status, 200);
@@ -332,11 +343,41 @@ test('Codex tab requires a single-use ticket and same-origin session on allowlis
   assert.deepEqual(calls, ['/api/state?conversationId=cx-example', '/api/access']);
 });
 
+test('Codex stops advertising a disconnected panel for reuse and restores it on recovery', async () => {
+  let wake, online = true;
+  const list = { replaceChildren() {}, add() {} };
+  const document = {
+    documentElement: { dataset: {} }, body: { append() {} },
+    createElement: () => ({ querySelector: () => list }),
+    querySelector: () => ({ before() {} }), addEventListener() {},
+  };
+  const current = { conversationId: 'example' };
+  const context = {
+    document, window: { dispatchEvent() {} }, Event, location: { hash: '' },
+    sessionStorage: { getItem: () => 'test-panel' }, Option: class {},
+    setInterval: fn => { wake = fn; },
+    fetch: async () => ({ ok: online, json: async () => ({ current, recent: [current] }) }),
+  };
+  vm.runInNewContext(read('codex/panel.js'), context);
+  await until(() => wake, 'panel connected');
+  assert.equal(document.title, 'StepCode · 控制面板');
+  online = false;
+  wake();
+  await until(() => list.disabled, 'stale panel disabled');
+  assert.equal(document.title, 'StepCode · 已断开');
+  online = true;
+  wake();
+  await until(() => !list.disabled, 'panel recovered');
+  assert.equal(document.title, 'StepCode · 控制面板');
+});
+
 test('Codex child control reflects the scoped access, quota, visibility, model and speed', () => {
   const state = { conversationId: 'right', stepcodeAccess: { enabled: false }, settings: { enableWindowOverlay: true },
     conversationStates: { wrong: { capsuleHidden: true } }, effectiveDefaults: { model: 'a/model', reasoningEffort: 'high' },
     quota: { primary: { remainingPercent: 0 } }, activeJobs: [{ conversationId: 'wrong', model: 'wrong' }] };
   const view = capsuleView(state);
+  assert.equal(view.style, 'codex');
+  assert.equal(capsuleView(state, 'agy').style, 'agy');
   assert.deepEqual([view.enabled, view.visible, view.model, view.effort, view.quota, view.job], [false,true,'model','high','0%','']);
   state.activeJobs.push({ conversationId: 'right', model: 'b/active', avgTokPerSec: 11.5, durationMs: 4300 });
   assert.equal(capsuleView(state).job, '4s · 11.5 t/s');

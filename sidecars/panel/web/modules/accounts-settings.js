@@ -136,7 +136,10 @@ function createComparison(root, ctx) {
   function card(row) {
     const node = el('article', 'account');
     node.innerHTML = `<header><h3></h3><span class="provider-id muted"></span></header>
-      <strong class="balance"></strong><dl><dt>周期</dt><dd></dd><dt>查询时间</dt><dd></dd><dt>凭据</dt><dd></dd></dl>
+      <strong class="balance"></strong>
+      <div class="quota-meter" hidden><progress max="100" aria-label="剩余额度"></progress><span></span></div>
+      <p class="quota-usage muted" hidden></p>
+      <dl><dt>周期</dt><dd></dd><dt>查询时间</dt><dd></dd><dt>凭据</dt><dd></dd></dl>
       <details><summary></summary><ul></ul></details><div class="account-actions"></div>`;
     const select = button('用于本对话', () => ctx.commit(select, '/api/provider/select',
       { ...ctx.scope, provider: row.provider }, '已用于当前对话'), 'primary');
@@ -150,6 +153,10 @@ function createComparison(root, ctx) {
   }
   return function update(state) {
     const rows = accountRows(state);
+    if (document.documentElement.dataset.uiStyle === 'codex') {
+      // Keep accounts with usage endpoints together, even while refreshing.
+      rows.sort((a, b) => Number(a.quotaStatus === 'no_cost_endpoint') - Number(b.quotaStatus === 'no_cost_endpoint'));
+    }
     root.previousElementSibling.hidden = Boolean(rows.length);
     syncRows(root, rows, row => row.provider, card, (node, row) => {
       setText(node.querySelector('h3'), row.alias || row.name || row.provider);
@@ -158,6 +165,15 @@ function createComparison(root, ctx) {
       setText(amount, balance(row));
       amount.className = 'balance ' + quotaTone(row);
       amount.title = row.error || '';
+      const meter = node.querySelector('.quota-meter'), pct = row.primary?.remainingPercent;
+      meter.hidden = row.unlimited || !Number.isFinite(pct) || row.quotaStatus !== 'ok';
+      const usage = node.querySelector('.quota-usage');
+      usage.hidden = meter.hidden || !Number.isFinite(row.used) || !Number.isFinite(row.total);
+      if (!meter.hidden) {
+        meter.querySelector('progress').value = pct;
+        setText(meter.querySelector('span'), '剩余 ' + pct + '%');
+        if (!usage.hidden) setText(usage, '已用 ' + balance({ remaining: row.used }) + ' / ' + balance({ remaining: row.total, currency: row.currency }));
+      }
       const [period, at, binding] = node.querySelectorAll('dd');
       setText(period, row.period || row.periodKey || '—');
       setText(at, formatTime(row.checkedAt));
@@ -283,7 +299,16 @@ function localCapsuleHidden(state, scope) {
 }
 
 function createSettings(root, ctx) {
-  root.innerHTML = `<section class="card"><div class="section-head"><h2>账户额度</h2><button type="button" id="refresh-quota">刷新额度</button></div>
+  root.innerHTML = `<section class="card appearance">
+      <div class="section-head"><h2>界面风格</h2>
+        <div class="style-picker" role="group" aria-label="胶囊和控制面板的界面风格">
+          <button type="button" data-style-choice="codex">Codex</button>
+          <button type="button" data-style-choice="agy">AGY 经典</button>
+        </div>
+      </div>
+      <label>颜色模式<select name="uiTheme"><option value="auto">跟随宿主</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    </section>
+    <section class="card quota-card"><div class="section-head"><h2>账户额度</h2><button type="button" id="refresh-quota">刷新额度</button></div>
     <p class="muted">暂无账户额度</p><div class="accounts"></div></section>
     <details class="card"><summary>配置服务商</summary><form class="provider-form stack" autocomplete="off"></form></details>
     <section class="card current-policy"><h2>当前对话权限</h2><div class="permissions"></div></section>
@@ -292,8 +317,7 @@ function createSettings(root, ctx) {
     <section class="card capsule-settings"><h2>胶囊显示</h2><div class="actions">
       <button type="button" class="local-capsule"></button><button type="button" class="global-capsule"></button></div>
       <label>停靠位置<select name="dock"><option value="dual">主窗口顶栏</option><option value="composer">聊天输入框</option></select></label></section>
-    <details class="card"><summary>外观与运行策略</summary><form class="policy-form stack">
-      <label>外观<select name="uiTheme"><option value="auto">跟随宿主</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+    <details class="card"><summary>运行策略</summary><form class="policy-form stack">
       <label>前台等待（秒）<input type="number" name="defaultWaitSec" required min="0" max="120"></label>
       <label>空闲超时（秒，0 为不限）<input type="number" name="idleTimeoutSec" required min="0" max="86400"></label>
       <label>任务时限（秒，0 为不限）<input type="number" name="maxRuntimeSec" required min="0" max="86400"></label>
@@ -325,7 +349,16 @@ function createSettings(root, ctx) {
   const enabled = $('[name=defaultStepCodeEnabled]');
   enabled.onchange = () => ctx.commit(enabled, '/api/settings', { settings: { defaultStepCodeEnabled: enabled.checked } }, '新对话默认开关已保存');
   const policy = $('.policy-form'), f = policy.elements;
-  f.uiTheme.onchange = () => ctx.commit(f.uiTheme, '/api/settings', { settings: { uiTheme: f.uiTheme.value } }, '外观已更新');
+  const theme = $('[name=uiTheme]'), picker = $('.style-picker');
+  theme.onchange = () => ctx.commit(theme, '/api/settings', { settings: { uiTheme: theme.value } }, '颜色模式已更新');
+  for (const button of picker.querySelectorAll('button')) {
+    button.onclick = () => {
+      const uiStyle = button.dataset.styleChoice;
+      if (document.documentElement.dataset.uiStyle === uiStyle) return;
+      if (window.stepcodeCodex) return ctx.run(picker, () => window.sidecar.setUiStyle(uiStyle));
+      return ctx.commit(picker, '/api/settings', { settings: { uiStyle } }, '界面风格已更新');
+    };
+  }
   let edits = new Set(), policyOwner;
   policy.addEventListener('input', e => edits.add(e.target.name));
   policy.onsubmit = event => {
@@ -352,8 +385,9 @@ function createSettings(root, ctx) {
       setField(dock, s.capsuleDockMode === 'composer' ? 'composer' : 'dual');
       dock.disabled = s.enableWindowOverlay === false;
       setField(enabled, s.defaultStepCodeEnabled);
-      for (const [name, fallback] of Object.entries({ uiTheme: 'auto', defaultWaitSec: 90, idleTimeoutSec: 0, maxRuntimeSec: 0, syncToConfigToml: false })) {
-        if (!edits.has(name) || name === 'uiTheme') setField(f[name], s[name] ?? fallback);
+      setField(theme, s.uiTheme || 'auto');
+      for (const [name, fallback] of Object.entries({ defaultWaitSec: 90, idleTimeoutSec: 0, maxRuntimeSec: 0, syncToConfigToml: false })) {
+        if (!edits.has(name)) setField(f[name], s[name] ?? fallback);
       }
       const health = state.persistenceHealth ?? diag.persistenceHealth;
       const transaction = state.incompleteTransaction ?? diag.incompleteTransaction ?? diag.configTransaction;

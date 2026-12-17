@@ -282,6 +282,20 @@
     #cap-quota.error { color:var(--err); }
     .refresh-icon { width:11px; height:11px; flex:none; opacity:.78; }
     .pill-quota:hover .refresh-icon { opacity:1; }
+    #root[data-ui-style="codex"] .pill-wrap { background:#303030; border-color:#494949; height:25px; }
+    #root.theme-light[data-ui-style="codex"] .pill-wrap { background:#f5f5f5; border-color:#dedede; }
+    #root[data-ui-style="codex"] .pill-wrap.running { border-color:var(--on); }
+    #root[data-ui-style="codex"] .pill-wrap.failed { border-color:var(--err); }
+    #root[data-ui-style="codex"] .pill-switch { border:0; background:transparent; padding:0 3px 0 7px; }
+    #root[data-ui-style="codex"] .dot { width:22px; height:13px; border:0; padding:2px; border-radius:12px; background:#999; }
+    #root[data-ui-style="codex"] .is-on .dot { background:#07835e; }
+    #root[data-ui-style="codex"] .dot::after { content:""; display:block; width:9px; height:9px; border-radius:50%; background:white; }
+    #root[data-ui-style="codex"] .is-on .dot::after { margin-left:auto; }
+    #root[data-ui-style="codex"] #cap-switch-text { display:none; }
+    #root[data-ui-style="codex"] #cap-btn { padding-inline:3px 10px; font-size:12px; }
+    #root[data-ui-style="codex"] #cap-model { font-weight:600; }
+    #root[data-ui-style="codex"] .effort-chip { color:var(--muted); background:transparent; font-size:11.5px; padding:0; }
+    #root[data-ui-style="codex"] .pill-quota { color:var(--ink); font-size:12px; }
     @keyframes cap-spin { to { transform:rotate(360deg); } }
     @media (prefers-reduced-motion:no-preference) {
       .pill-wrap, .pill-switch { transition:border-color .16s, background-color .16s; }
@@ -571,6 +585,7 @@
     const job = activeJob(), active = Boolean(job);
     const pref = state.settings?.uiTheme, theme = ['dark','light'].includes(pref) ? pref : detectTheme();
     root.className = 'theme-' + theme;
+    root.dataset.uiStyle = state.settings?.uiStyle === 'codex' ? 'codex' : 'agy';
     const eff = state.effectiveDefaults || {};
     const rawModel = job?.model || eff.model || 'StepCode';
     const autoModel = !active && (eff.agentAutoModel || rawModel === '__agent_auto__');
@@ -705,7 +720,7 @@
       delete window[GLOBAL_KEY];
     }
   }
-  const self = { instanceId, ownerId, version:cfg.version || '3.1.1', isOpen:() => false,
+  const self = { instanceId, ownerId, version:cfg.version || '3.1.2', isOpen:() => false,
     hide:() => visibility({ ...scope(), scope:cid ? 'conversation' : 'draft', visible:false }),
     getState:() => state, updateState, deliverRpcResponses, dispose, destroy:dispose };
   window[GLOBAL_KEY] = self;

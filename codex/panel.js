@@ -1,5 +1,6 @@
 (() => {
-  document.title = 'StepCode · 控制面板';
+  const panelTitle = 'StepCode · 控制面板';
+  document.title = panelTitle;
   const ticket = location.hash.slice(1);
   if (ticket) history.replaceState(null, '', '/');
   let token, notify, previous, key;
@@ -15,13 +16,22 @@
   const request = (path, opts = {}) => fetch(path, { ...opts, redirect: 'error', credentials: 'omit',
     headers: { ...opts.headers, 'X-Stepcode-Panel': token } });
   function lost() {
+    // A different workspace can still have a healthy tab, so the adapter's
+    // last-seen time alone cannot identify a disconnected restored tab.
+    document.title = 'StepCode · 已断开';
+    key = null;
     list.disabled = true;
     list.replaceChildren(new Option('连接已失效，请关闭此标签页并重新点击胶囊', ''));
   }
   async function update() {
     const response = await request('/context');
     if (!response.ok) throw new Error('请从 Codex 右上角的 StepCode 胶囊重新打开面板。');
-    const { recent, pinned, current } = await response.json();
+    const { recent, pinned, current, uiStyle = 'codex' } = await response.json();
+    if (window.sidecar.uiStyle !== uiStyle) {
+      window.sidecar.uiStyle = uiStyle;
+      document.documentElement.dataset.uiStyle = uiStyle;
+      window.dispatchEvent(new Event('stepcode-style'));
+    }
     const next = JSON.stringify([recent.map(r => [r.conversationId, r.cwd]), pinned]);
     if (next !== key) {
       list.replaceChildren(new Option('自动 · 最近调用 StepCode 的对话', ''));
@@ -32,6 +42,7 @@
       list.value = pinned || '';
       key = next;
     }
+    if (document.title !== panelTitle) document.title = panelTitle;
     list.disabled = false;
     list.title = current.conversationId + '\n' + (current.cwd || '');
     window.sidecar.conversationTitle = 'Codex · ' + current.conversationId.slice(0, 12);
@@ -47,10 +58,19 @@
     await update();
   };
   window.stepcodeCodex = true;
-  window.sidecar = { onConversationChange(fn) { notify = fn; }, fetch: async (...args) => {
-    await ready;
-    return request(...args);
-  }};
+  window.sidecar = {
+    onConversationChange(fn) { notify = fn; },
+    async setUiStyle(uiStyle) {
+      const result = await request('/style', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uiStyle }) });
+      if (!result.ok) throw new Error('界面风格未能保存，请重新打开面板。');
+      await update();
+    },
+    async fetch(...args) {
+      await ready;
+      return request(...args);
+    }
+  };
   const ready = (async () => {
     if (ticket) {
       const result = await fetch('/connect', { method: 'POST', redirect: 'error', credentials: 'omit',
@@ -63,7 +83,7 @@
     const app = document.createElement('script');
     app.src = '/app.js';
     document.body.append(app);
-    const wake = () => { if (!document.hidden) update().catch(() => { key = null; lost(); }); };
+    const wake = () => { if (!document.hidden) update().catch(lost); };
     document.addEventListener('visibilitychange', wake);
     setInterval(wake, 1200);
   })();

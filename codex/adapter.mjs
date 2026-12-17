@@ -19,7 +19,7 @@ export function codexStatus() {
   const info = read(status);
   const running = Boolean(owner?.pid && isProcessAlive(owner.pid) && owner.pid === info?.pid);
   return { enabled: codexEnabled(), running, visible: running && info.visible,
-    ...(running ? { lifetime: info.lifetime, active: info.active, panel: info.panel, error: info.error, version: info.version } : {}) };
+    ...(running ? { uiStyle: info.uiStyle, lifetime: info.lifetime, active: info.active, panel: info.panel, error: info.error, version: info.version } : {}) };
 }
 
 export const ownsCodexWindow = () => read(lock)?.pid === process.pid;
@@ -62,7 +62,7 @@ export async function configureCodex(action, cid) {
   console.log(JSON.stringify(codexStatus()));
 }
 
-export function capsuleView(state) {
+export function capsuleView(state, uiStyle) {
   const cid = state.conversationId, eff = state.effectiveDefaults, q = state.quota || {};
   const job = state.activeJobs.find(j => j.conversationId === cid);
   const speed = job && (job.liveTokPerSec || job.avgTokPerSec || 0);
@@ -70,6 +70,7 @@ export function capsuleView(state) {
   const pct = q.primary?.remainingPercent;
   const auto = !job && (eff.agentAutoModel || eff.model === '__agent_auto__');
   return {
+    style: uiStyle === 'agy' ? 'agy' : 'codex',
     cid, enabled: Boolean(state.stepcodeAccess.enabled),
     visible: Boolean(state.settings.enableWindowOverlay && !state.conversationStates?.[cid]?.capsuleHidden),
     model: auto ? '按需分配' : String(job?.model || eff.model || 'StepCode').split('/').at(-1).slice(0, 100),
@@ -110,6 +111,11 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
     saved.pinned = id;
     write(prefs, saved);
     return true;
+  }
+  function style(uiStyle) {
+    const next = { ...saved, uiStyle };
+    write(prefs, next);
+    saved = next;
   }
   function save() {
     const out = JSON.stringify(state);
@@ -163,7 +169,7 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
     saved = read(prefs, { recent: [] });
     Object.assign(state, { visible: false, active: false, error: null, panel: false });
     remember();
-    panel = await startPanel(hub, { read: summary, pin });
+    panel = await startPanel(hub, { read: summary, pin, style });
     if (closed || !running) { panel.close(); return; }
     const child = native = spawn('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-STA','-File',join(PLUGIN_ROOT,'codex','host.ps1')],
       { windowsHide: true, stdio: ['pipe','pipe','pipe'] });
@@ -187,7 +193,8 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
       const cid = current().conversationId;
       const snapshot = await hub.callApi('/api/state?view=capsule&conversationId=' + encodeURIComponent(cid), { timeoutMs: 4000 });
       if (!running || cid !== current().conversationId) return;
-      const view = { ...capsuleView(snapshot), busy };
+      const view = { ...capsuleView(snapshot, saved.uiStyle), busy };
+      state.uiStyle = view.style;
       if (JSON.stringify(view) !== JSON.stringify(lastView)) {
         if (view.cid !== lastView?.cid || view.enabled !== lastView?.enabled) viewId = randomUUID();
         lastView = view;

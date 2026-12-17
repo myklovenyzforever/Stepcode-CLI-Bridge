@@ -11,6 +11,7 @@
 <body>
   <header class="topbar">
     <img src="/logo.svg" width="20" height="20" alt="">
+    <span class="panel-brand">StepCode</span>
     <div class="topbar-actions" role="group" aria-label="面板操作">
       <button id="test-connection" type="button" class="topbar-action" title="测试连接" aria-label="测试连接">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 3 2 2m4 6 2 2M3 5l2-2 2 2-2 2-2-2Zm6 6 2-2 2 2-2 2-2-2ZM5 9l6-4M7 11l4-6"/></svg>
@@ -32,9 +33,9 @@
     <button id="cancel-arm" type="button" class="quiet" hidden>取消</button>
   </header>
   <nav role="tablist" aria-label="StepCode 面板" class="tabs">
-    <button type="button" role="tab" id="tab-workbench" aria-controls="workbench" aria-selected="true" tabindex="0">工作台</button>
-    <button type="button" role="tab" id="tab-history" aria-controls="history" aria-selected="false" tabindex="-1">历史</button>
-    <button type="button" role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1">账户与设置</button>
+    <button type="button" role="tab" id="tab-workbench" aria-controls="workbench" aria-selected="true" tabindex="0"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M2 6.5h12M7 6.5v7"/></svg>工作台</button>
+    <button type="button" role="tab" id="tab-history" aria-controls="history" aria-selected="false" tabindex="-1"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7a6 6 0 1 1 1 4.5M2 3.5V7h3.5M8 5v3l2 1.5"/></svg>历史</button>
+    <button type="button" role="tab" id="tab-settings" aria-controls="settings" aria-selected="false" tabindex="-1"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h2m4 0h6M2 11h6m4 0h2"/><circle cx="6" cy="5" r="2"/><circle cx="10" cy="11" r="2"/></svg>账户与设置</button>
   </nav>
   <div id="offline" role="status" class="notice warning" hidden></div>
   <main>

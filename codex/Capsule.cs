@@ -33,7 +33,7 @@ namespace StepCode {
     public class View {
       public string model = "StepCode", effort = "", quota = "--", job = "", url, cid;
       public bool enabled, visible, dark, busy, fresh;
-      public string theme;
+      public string theme, style;
     }
     static readonly ConcurrentQueue<string> Input = new ConcurrentQueue<string>();
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -75,7 +75,7 @@ namespace StepCode {
             var light = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
             next.dark = Object.Equals(light, 0);
           }
-          previous = line; view = next;
+          previous = line; view = next; MeasureLayout();
           if (Handle != IntPtr.Zero) InvalidateRect(Handle, IntPtr.Zero, false);
         }
       }
@@ -96,7 +96,7 @@ namespace StepCode {
       Rect bounds;
       if (!GetClientRect(owner, out bounds)) { Hide(); return; }
       scale = GetDpiForWindow(owner) / 96f;
-      int w = Math.Min(bounds.right - (int)(421 * scale), (int)((view.job == "" ? 326 : 418) * scale));
+      int w = Math.Min(bounds.right - (int)(421 * scale), (int)Math.Ceiling(desired * scale));
       int h = (int)(25 * scale), x = bounds.right - (int)(151 * scale) - w, y = (int)(5.5 * scale);
       if (w < 150 * scale) { Hide(); return; }
       bool changed = w != width || h != height || x != left || y != top;
@@ -112,7 +112,103 @@ namespace StepCode {
         SetWindowPos(Handle, IntPtr.Zero, x, y, w, h, 0x0010 | 0x0040);
         InvalidateRect(Handle, IntPtr.Zero, false);
       }
+      Hover();
       Report("visible " + owner + " " + left + " " + top + " " + width + " " + height + (front == owner ? " active" : " inactive"));
+    }
+    // Layout is in logical pixels. Paint and hit testing share the same three zones.
+    const int SwitchEnd = 34, ModelStart = 54;
+    int desired, effortWidth, runWidth, quotaWidth, hover;
+    bool Classic { get { return view.style == "agy"; } }
+    static Font Face(bool strong) {
+      return new Font(strong ? "Segoe UI Semibold" : "Segoe UI", strong ? 12.5f : 12f, FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+    static int Measure(Graphics g, Font f, string s) {
+      return String.IsNullOrEmpty(s) ? 0 : (int)Math.Ceiling(g.MeasureString(s, f, 2048, StringFormat.GenericTypographic).Width) + 2;
+    }
+    void MeasureLayout() {
+      if (Classic) { desired = view.job == "" ? 326 : 418; return; }
+      using (var bmp = new Bitmap(1, 1))
+      using (var g = Graphics.FromImage(bmp))
+      using (var regular = Face(false))
+      using (var strong = Face(true)) {
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        int model = Math.Min(174, Measure(g, strong, view.model));
+        effortWidth = Math.Min(86, Measure(g, regular, view.effort)) + 6;
+        runWidth = view.job == "" ? 0 : Math.Min(138, Measure(g, regular, view.job)) + 9;
+        quotaWidth = Math.Min(80, Measure(g, regular, view.quota)) + 34;
+        desired = Math.Max(154, ModelStart + model + effortWidth + runWidth + 20 + quotaWidth);
+      }
+    }
+    int Zone(int x) {
+      if (x < (Classic ? 40 : SwitchEnd)) return 1;
+      return x >= (int)(width / scale) - (Classic ? 51 : quotaWidth) ? 3 : 2;
+    }
+    void Hover() {
+      var cursor = Cursor.Position;
+      var pt = new Position { X = cursor.X, Y = cursor.Y };
+      int zone = !Classic && ScreenToClient(Handle, ref pt) && pt.X >= 0 && pt.X < width && pt.Y >= 0 && pt.Y < height
+        ? Zone((int)(pt.X / scale)) : 0;
+      if (hover != zone) { hover = zone; InvalidateRect(Handle, IntPtr.Zero, false); }
+    }
+    static void Text(Graphics g, string value, Font face, Color color, int x, int w) {
+      if (w < 1) return;
+      using (var brush = new SolidBrush(color))
+      using (var fmt = new StringFormat(StringFormat.GenericTypographic)) {
+        fmt.FormatFlags = StringFormatFlags.NoWrap;
+        fmt.LineAlignment = StringAlignment.Center;
+        fmt.Trimming = StringTrimming.EllipsisCharacter;
+        g.DrawString(value, face, brush, new RectangleF(x, 0, w, 25), fmt);
+      }
+    }
+    void PaintCodex(Graphics g, int w) {
+      Color ink = ColorTranslator.FromHtml(view.dark ? "#f3f3f3" : "#212121");
+      Color muted = ColorTranslator.FromHtml(view.dark ? "#b4b4b4" : "#666666");
+      Color line = ColorTranslator.FromHtml(view.dark ? "#494949" : "#dedede");
+      Color active = ColorTranslator.FromHtml(view.dark ? "#49cf9c" : "#07835e");
+      g.Clear(ColorTranslator.FromHtml(view.dark ? (hover > 0 ? "#383838" : "#2f2f2f") : (hover > 0 ? "#ededed" : "#f5f5f5")));
+      using (var track = new Pen(view.enabled ? active : Color.FromArgb(118, muted), 13))
+      using (var border = new Pen(line, .8f))
+      using (var soft = new Pen(muted, 1.3f))
+      using (var path = new GraphicsPath())
+      using (var regular = Face(false))
+      using (var strong = Face(true)) {
+        path.AddArc(.6f,.6f,23.4f,23.4f,90,180);
+        path.AddArc(w-24f,.6f,23.4f,23.4f,-90,180);
+        path.CloseFigure();
+        g.DrawPath(border, path);
+        track.StartCap = track.EndCap = LineCap.Round;
+        g.DrawLine(track, 14, 12.4f, 23, 12.4f);
+        g.FillEllipse(Brushes.White, view.enabled ? 18 : 9, 7.4f, 10, 10);
+        g.FillEllipse(view.dark ? Brushes.White : Brushes.Black, 35, 5, 15, 15);
+        foreach (var p in new[] { new Point(41,8), new Point(45,8), new Point(41,11), new Point(41,14), new Point(38,14) })
+          g.FillRectangle(view.dark ? Brushes.Black : Brushes.White, p.X,p.Y,2.5f,2.5f);
+        int divider = w - quotaWidth, end = divider - 19;
+        int run = end - ModelStart - runWidth - effortWidth >= 38 ? runWidth : 0;
+        int effort = end - ModelStart - run - effortWidth >= 32 ? effortWidth : 0;
+        int labelEnd = end - effort - run;
+        Text(g, view.model, strong, ink, ModelStart, labelEnd - ModelStart);
+        if (effort > 0) Text(g, view.effort, regular, muted, labelEnd + 5, effort - 4);
+        if (run > 0) Text(g, view.job, regular, active, end - run + 7, run - 6);
+        soft.StartCap = soft.EndCap = LineCap.Round;
+        g.DrawLines(soft, new[] { new Point(divider-14,11), new Point(divider-11,14), new Point(divider-8,11) });
+        g.DrawLine(border, divider, 6, divider, 19);
+        int pct = 0, qx = divider + 9;
+        bool known = view.quota.EndsWith("%") && Int32.TryParse(view.quota.TrimEnd('%'), out pct);
+        Color meter = muted;
+        if (known && pct <= 10) meter = ColorTranslator.FromHtml(view.dark ? "#ff9389" : "#bf382f");
+        using (var ring = new Pen(meter, 1.65f)) {
+          var box = new RectangleF(qx, 7.4f, 10, 10);
+          if (hover == 3 || view.busy || !known) {
+            g.DrawArc(soft, box, -26, 296);
+            g.DrawLines(soft, new[] { new Point(qx+7,11), new Point(qx+10,11), new Point(qx+10,8) });
+          } else {
+            border.Width = 1.65f;
+            g.DrawEllipse(border, box);
+            if (pct > 0) g.DrawArc(ring, box, -90, 3.6f * Math.Min(100, pct));
+          }
+        }
+        Text(g, view.busy ? "…" : view.quota, regular, meter == muted ? ink : meter, qx+15, quotaWidth-30);
+      }
     }
     static void Label(Graphics g, string text, Color color, int x, int w, bool bold) {
       if (w <= 0) return;
@@ -130,6 +226,11 @@ namespace StepCode {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         int w = (int)(width / scale);
+        if (Classic) PaintClassic(g, w); else PaintCodex(g, w);
+        using (var target = Graphics.FromHwnd(Handle)) target.DrawImageUnscaled(bitmap,0,0);
+      }
+    }
+    void PaintClassic(Graphics g, int w) {
         Color bg = ColorTranslator.FromHtml(view.dark ? "#23242c" : "#fafafd");
         Color ink = ColorTranslator.FromHtml(view.dark ? "#ebebee" : "#252732");
         Color line = ColorTranslator.FromHtml(view.dark ? "#565966" : "#bbbfce");
@@ -159,16 +260,15 @@ namespace StepCode {
         if (run > 0) Label(g,view.job,green,w-145,94,false);
         Label(g,view.busy ? "…" : view.quota,ink,w-51,35,false);
         Label(g,"↻",ink,w-18,15,true);
-        using (var target = Graphics.FromHwnd(Handle)) target.DrawImageUnscaled(bitmap,0,0);
-      }
     }
     protected override void WndProc(ref Message m) {
       if (m.Msg == 0x0021) { m.Result = new IntPtr(3); return; }
       if (m.Msg == 0x0020) { Cursor.Current = Cursors.Hand; m.Result = new IntPtr(1); return; }
       if (m.Msg == 0x0202) {
         int px = (int)((m.LParam.ToInt64() & 65535) / scale);
-        if (px < 40) Emit("access " + view.cid);
-        else if (px >= width / scale - 51) Emit("quota " + view.cid);
+        int zone = Zone(px);
+        if (zone == 1) Emit("access " + view.cid);
+        else if (zone == 3) Emit("quota " + view.cid);
         else Emit("panel");
         return;
       }
