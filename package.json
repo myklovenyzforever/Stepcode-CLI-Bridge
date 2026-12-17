@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/myklovenyzforever/agy-stepcode-cli-bridge.git"
+    "url": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge.git"
   },
-  "homepage": "https://github.com/myklovenyzforever/agy-stepcode-cli-bridge#readme",
+  "homepage": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge#readme",
   "bugs": {
-    "url": "https://github.com/myklovenyzforever/agy-stepcode-cli-bridge/issues"
+    "url": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge/issues"
   },
   "keywords": [
     "stepcode",

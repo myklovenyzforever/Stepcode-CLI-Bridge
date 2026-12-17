@@ -4,7 +4,7 @@
   "version": "3.0.0",
   "description": "Connect Codex and other agents to the local StepCode CLI through stdio MCP. Run tasks, inspect file slices, monitor jobs, and resume threads.",
   "license": "MIT",
-  "repository": "https://github.com/myklovenyzforever/agy-stepcode-cli-bridge",
+  "repository": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge",
   "keywords": [
     "stepcode",
     "stepfun",

@@ -7,7 +7,7 @@
 需要 Node.js 20 或更高版本，以及支持 `step --mode rpc --include-live-events` 的 StepCode CLI。先在本机 StepCode 中配置好模型和账户。运行时无需安装 npm 依赖。Git 用于采集任务前后的文件差异。
 
 ```sh
-git clone https://github.com/myklovenyzforever/agy-stepcode-cli-bridge.git Stepcode-CLI-Bridge
+git clone https://github.com/myklovenyzforever/Stepcode-CLI-Bridge.git Stepcode-CLI-Bridge
 cd Stepcode-CLI-Bridge
 node scripts/install.mjs doctor
 ```
