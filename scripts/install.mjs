@@ -16,6 +16,7 @@ const plugins = agy ? resolve(resolveGeminiBaseDir(), 'config', 'plugins')
   : host === 'codex' ? join(marketplace, 'plugins') : join(resolveBridgeDataDir(), 'plugins');
 const target = join(plugins, pluginName);
 const required = [
+  'codex/Capsule.cs', 'codex/host.ps1', 'codex/adapter.mjs', 'codex/session.mjs', 'codex/panel.mjs', 'codex/panel.js',
   'desktop/launcher.mjs', 'desktop/main.mjs', 'desktop/preload.cjs', 'desktop/client.js', 'desktop/host.ps1', 'desktop/window.mjs',
   'mcp.json', 'LICENSE', 'CHANGELOG.md', 'README.md', 'package.json', 'plugin.json', 'mcp_config.json', 'assets/logo.svg',
   'bridge-daemon.mjs', 'lib/paths.mjs', 'lib/store.mjs', 'lib/stepcode-client.mjs', 'lib/stepcode-config.mjs',
@@ -166,6 +167,10 @@ async function access(conversationId, level) {
 
 try {
   if (action === 'doctor') doctor(PLUGIN_ROOT);
+  else if (action === 'codex-ui') {
+    const { configureCodex } = await import('../codex/adapter.mjs');
+    await configureCodex(process.argv[3] || 'status', process.argv[4]);
+  }
   else if (action === 'desktop') {
     const { manageDesktop } = await import('../desktop/launcher.mjs');
     await manageDesktop(process.argv[3], process.argv[4]);
@@ -180,7 +185,7 @@ try {
     else if (agy) console.log('[install] 请在 Antigravity 中重新加载插件。');
     else printConfig(target);
   } else if (['mcp', 'codex', 'agy'].includes(host) && action === 'uninstall') uninstall();
-  else throw new Error('用法：node scripts/install.mjs install|uninstall [mcp|codex|agy] 或 doctor|config|access|desktop');
+  else throw new Error('用法：node scripts/install.mjs install|uninstall [mcp|codex|agy] 或 doctor|config|access|desktop|codex-ui');
 } catch (err) {
   console.error(`[${action}] ${err.message}`);
   process.exitCode = 1;

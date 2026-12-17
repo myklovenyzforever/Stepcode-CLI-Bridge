@@ -308,6 +308,10 @@ function createSettings(root, ctx) {
     return ctx.commit(control, '/api/settings', body, '权限已保存');
   });
   const local = $('.local-capsule'), global = $('.global-capsule'), dock = $('[name=dock]');
+  if (window.stepcodeCodex) {
+    dock.closest('label').hidden = true;
+    $('[name=uiTheme]').options[0].textContent = '跟随系统';
+  }
   if (window.stepcodeDesktop) {
     dock.options[0].textContent = '窗口顶部';
     dock.options[1].textContent = '窗口底部';
@@ -344,7 +348,7 @@ function createSettings(root, ctx) {
       if (policyOwner !== ctx.scope) { edits.clear(); policyOwner = ctx.scope; }
       const scope = ctx.scope.conversationId ? '当前对话' : '当前新建页草稿';
       setText(local, (localCapsuleHidden(state, ctx.scope) ? '显示' : '隐藏') + scope + '胶囊');
-      setText(global, s.enableWindowOverlay === false ? '恢复所有窗口胶囊' : window.stepcodeDesktop ? '隐藏所有窗口胶囊' : '所有窗口仅使用侧栏');
+      setText(global, s.enableWindowOverlay === false ? '恢复所有窗口胶囊' : (window.stepcodeDesktop || window.stepcodeCodex) ? '隐藏所有窗口胶囊' : '所有窗口仅使用侧栏');
       setField(dock, s.capsuleDockMode === 'composer' ? 'composer' : 'dual');
       dock.disabled = s.enableWindowOverlay === false;
       setField(enabled, s.defaultStepCodeEnabled);

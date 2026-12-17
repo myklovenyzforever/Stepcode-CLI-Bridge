@@ -2,6 +2,13 @@
 
 All notable changes to **Stepcode-CLI-Bridge** are documented in this file.
 
+## [3.1.1] - 2026-12-17
+
+- Windows Codex 新增标题栏右上角胶囊。点击模型名在同一窗口右侧的内置浏览器标签页打开控制面板，支持收起后复用标签页。
+- 新增 `codex-ui on|off|status|panel`。启用后由 MCP 连接管理窗口控件，停用独立桌面组件和托盘图标。
+- 复用原有工作台、历史、模型档位、权限与账户设置。通过一次性票据将面板连接到本机服务。
+- 保留通用 MCP、可选独立桌面和 Antigravity 原生适配。
+
 ## [3.1.0] - 2026-12-17
 
 - 新增可选的独立悬浮胶囊和桌面控制面板，Codex 与其他 MCP 客户端可以共用。保留原有 Antigravity 原生侧栏和胶囊。

@@ -1,7 +1,7 @@
 {
   "name": "stepcode-cli-bridge",
-  "version": "3.1.0",
-  "description": "Connect Codex and other agents to StepCode CLI via stdio MCP, with an optional floating capsule and desktop control panel.",
+  "version": "3.1.1",
+  "description": "Connect MCP agents to StepCode CLI with a Windows Codex toolbar capsule, in-app side panel, optional desktop controls and Antigravity support.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -34,7 +34,8 @@
     "doctor": "node scripts/install.mjs doctor",
     "install-codex": "node scripts/install.mjs install codex",
     "start": "node mcp/server.mjs",
-    "desktop": "node scripts/install.mjs desktop"
+    "desktop": "node scripts/install.mjs desktop",
+    "codex-ui": "node scripts/install.mjs codex-ui"
   },
   "bin": {
     "stepcode-cli-bridge": "mcp/server.mjs"
@@ -54,6 +55,7 @@
     "CHANGELOG.md",
     "tests/*.mjs",
     "tests/helpers",
-    "desktop"
+    "desktop",
+    "codex"
   ]
 }

@@ -86,7 +86,11 @@ export async function manageDesktop(action = 'status', conversationId) {
   }
   if (!['on', 'off', 'panel', 'show'].includes(action)) throw new Error('desktop on|off|panel|show|status');
   const enabled = action !== 'off';
-  if (enabled) await installRuntime();
+  if (enabled) {
+    await installRuntime();
+    const codexConfig = join(data, 'codex-ui.json');
+    if (readJsonSafeSync(codexConfig)?.enabled) writeJsonAtomicSync(codexConfig, { enabled: false });
+  }
   writeJsonAtomicSync(files.desktop, { enabled });
   if (enabled && conversationId) focusConversation(conversationId, 'Codex', process.cwd());
   if (enabled) launchDesktop(action);

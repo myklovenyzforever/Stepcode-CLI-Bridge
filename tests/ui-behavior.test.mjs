@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { capsuleWindow } from './helpers/capsule-dom.mjs';
+import { startPanel } from '../codex/panel.mjs';
+import { capsuleView } from '../codex/adapter.mjs';
 import { desktopProtocol, placement, rememberScope } from '../desktop/window.mjs';
 import { HttpBridgeServer } from '../lib/http-bridge.mjs';
 import { PLUGIN_ROOT } from '../lib/paths.mjs';
@@ -285,4 +287,60 @@ test('Desktop capsule applies the current scope and reports the rendered switch 
     get('cap-btn').click();
     assert.equal(events.at(-1)[0], 'panel');
   } finally { page.overlay.dispose(); }
+});
+
+test('Codex tab requires a single-use ticket and same-origin session on allowlisted routes', async t => {
+  const calls = [];
+  const current = { conversationId: 'cx-example' };
+  const panel = await startPanel({ callApi: async (path, options) => { calls.push(path); return { ok: true }; } },
+    { read: () => ({ current, recent: [current] }), pin: id => id === current.conversationId });
+  t.after(() => panel.close());
+  const first = new URL(panel.open());
+  const { origin, hash } = new URL(panel.open());
+  const get = (path, headers) => fetch(origin + path, { headers });
+  const post = (path, extra = {}, body = '{}') => fetch(origin + path, {
+    method: 'POST', headers: { origin, 'Content-Type': 'application/json', ...extra }, body });
+  const html = await get('/');
+  assert.match(html.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  assert.equal(html.headers.get('Referrer-Policy'), 'no-referrer');
+  const page = await html.text();
+  assert.ok(page.includes('/desktop.js') && !page.includes('/preload.js') && !page.includes(hash.slice(1)));
+  assert.ok((await (await get('/desktop.js')).text()).includes('history.replaceState'));
+  for (const path of ['/context', '/api/state', '/api/history', '/ui-current.json']) {
+    assert.equal((await get(path)).status, 403);
+  }
+  const ticket = { 'X-Stepcode-Ticket': hash.slice(1) };
+  assert.equal((await post('/connect', { 'X-Stepcode-Ticket': first.hash.slice(1) })).status, 403);
+  assert.equal((await post('/connect', { ...ticket, origin: 'https://invalid.example' })).status, 403);
+  const granted = await post('/connect', ticket);
+  assert.equal(granted.status, 200);
+  const auth = { 'X-Stepcode-Panel': await granted.text() };
+  assert.equal((await post('/connect', ticket)).status, 403);
+  assert.equal((await get('/context', { ...auth, origin: 'http://localhost:9999' })).status, 403);
+  assert.equal((await post('/api/access', { ...auth, origin: 'null' })).status, 403);
+  assert.equal((await get('/api/not-listed', auth)).status, 404);
+  assert.equal((await get('/../plugin.json', auth)).status, 404);
+  assert.equal((await get('/capsule', auth)).status, 404);
+  assert.equal((await post('/api/settings', { ...auth, 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await post('/pin', auth)).status, 400);
+  assert.equal((await post('/pin', auth, JSON.stringify(current))).status, 204);
+  assert.deepEqual((await (await get('/context', auth)).json()).current, current);
+  assert.ok(panel.seen);
+  assert.deepEqual(calls, []);
+  assert.equal((await get('/api/state?conversationId=cx-example', auth)).status, 200);
+  assert.equal((await post('/api/access', auth, JSON.stringify(current))).status, 200);
+  assert.deepEqual(calls, ['/api/state?conversationId=cx-example', '/api/access']);
+});
+
+test('Codex child control reflects the scoped access, quota, visibility, model and speed', () => {
+  const state = { conversationId: 'right', stepcodeAccess: { enabled: false }, settings: { enableWindowOverlay: true },
+    conversationStates: { wrong: { capsuleHidden: true } }, effectiveDefaults: { model: 'a/model', reasoningEffort: 'high' },
+    quota: { primary: { remainingPercent: 0 } }, activeJobs: [{ conversationId: 'wrong', model: 'wrong' }] };
+  const view = capsuleView(state);
+  assert.deepEqual([view.enabled, view.visible, view.model, view.effort, view.quota, view.job], [false,true,'model','high','0%','']);
+  state.activeJobs.push({ conversationId: 'right', model: 'b/active', avgTokPerSec: 11.5, durationMs: 4300 });
+  assert.equal(capsuleView(state).job, '4s · 11.5 t/s');
+  assert.equal(capsuleView(state).model, 'active');
+  state.conversationStates.right = { capsuleHidden: true };
+  assert.equal(capsuleView(state).visible, false);
 });

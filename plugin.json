@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "stepcode-cli-bridge",
-  "version": "3.1.0",
-  "description": "Connect Codex and other agents to StepCode CLI via stdio MCP, with an optional floating capsule and desktop control panel.",
+  "version": "3.1.1",
+  "description": "Connect MCP agents to StepCode CLI with a Windows Codex toolbar capsule, in-app side panel, optional desktop controls and Antigravity support.",
   "license": "MIT",
   "repository": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge",
   "keywords": [
@@ -17,15 +17,15 @@
     "com.openai": {
       "interface": {
         "displayName": "Stepcode-CLI-Bridge",
-        "shortDescription": "在 Codex 中调用本机 StepCode CLI",
-        "longDescription": "使用 StepCode 进行问答、代码审查和授权后的编程。通过悬浮胶囊与独立面板切换模型、监控任务、查看账户额度及历史记录。",
+        "shortDescription": "在 Codex 右侧栏查看和控制 StepCode",
+        "longDescription": "通过 MCP 使用本机 StepCode 进行问答、代码审查和授权后的编程。Windows Codex 可以启用右上角胶囊，在右侧浏览器标签页中切换模型、管理任务和查看账户额度。",
         "category": "Developer Tools",
         "brandColor": "#2563EB",
         "logo": "./assets/logo.svg",
         "defaultPrompt": [
           "请用 StepCode 只读审查当前项目的改动。",
           "查看 StepCode 的模型和当前权限。",
-          "打开 StepCode 独立控制面板，查看后台任务。"
+          "打开 StepCode 控制面板，查看后台任务。"
         ]
       }
     }

@@ -7,7 +7,10 @@ import { BRIDGE_INFO, isAntigravity, REASONING_EFFORTS, SANDBOX_MODES } from '..
 import { HubClient } from './hub-client.mjs';
 import { desktopStatus, files, focusConversation, launchDesktop } from '../desktop/launcher.mjs';
 
+import { attachCodex, codexEnabled, codexStatus, requestCodexPanel } from '../codex/adapter.mjs';
+
 const sidecar = isAntigravity();
+let detachCodex;
 let hostName = 'CLI';
 const defaultConversation = process.env.STEPCODE_BRIDGE_CONVERSATION_ID?.trim()
   || process.env.CODEX_THREAD_ID?.trim() || 'mcp-' + randomUUID();
@@ -169,12 +172,12 @@ const TOOLS = [
   {
     name: 'stepcode_ui',
     description:
-      'Get conversation permissions, defaults, jobs and desktop status. Optionally open the local panel.',
+      'Get conversation permissions, defaults, jobs and desktop status. Optionally open the enabled Codex tab or desktop panel.',
     inputSchema: {
       type: 'object',
       properties: {
         ...origin,
-        ...(sidecar ? {} : { openPanel: { type: 'boolean', description: 'Open the enabled local desktop panel at the user’s request.' } }),
+        ...(sidecar ? {} : { openPanel: { type: 'boolean', description: 'Open the configured Codex sidebar or desktop panel at the user’s request.' } }),
       },
       additionalProperties: false,
     },
@@ -217,7 +220,12 @@ async function handleToolCall(name, args = {}) {
   if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
     params.cwd = resolve(args.cwd || '.');
   }
-  if (existsSync(files.desktop) && desktopStatus().enabled) {
+  if (detachCodex && codexEnabled()) {
+    try {
+      focusConversation(conversationId, 'Codex', params.cwd || process.cwd());
+      if (name === 'stepcode_ui' && args.openPanel === true) requestCodexPanel();
+    } catch (err) { console.error('[codex-ui]', err.message); }
+  } else if (existsSync(files.desktop) && desktopStatus().enabled) {
     try {
       focusConversation(conversationId, hostName, params.cwd || process.cwd());
       launchDesktop(name === 'stepcode_ui' && args.openPanel === true ? 'panel' : 'auto');
@@ -258,7 +266,7 @@ async function dispatch(name, args) {
       const allActiveJobs = Array.isArray(state.activeJobs) ? state.activeJobs : [];
       const activeJobs = cid ? allActiveJobs.filter((job) => job.conversationId === cid) : allActiveJobs;
       return {
-        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : { desktop: desktopStatus() }),
+        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : { desktop: desktopStatus(), ...(detachCodex ? { codex: codexStatus() } : {}) }),
         hubPid: lease.pid,
         stepcodeAccess: state.stepcodeAccess,
         settings: state.settings,
@@ -284,7 +292,10 @@ async function handleJsonRpc(msg) {
   try {
     if (method === 'initialize') {
       hostName = String(params?.clientInfo?.name || 'MCP');
-      if (!sidecar && existsSync(files.desktop)) {
+      if (!sidecar && process.platform === 'win32' && /codex/i.test(hostName)) {
+        detachCodex ??= attachCodex(hubClient, defaultConversation);
+      }
+      if (!sidecar && existsSync(files.desktop) && !(detachCodex && codexEnabled())) {
         try {
           if (!existsSync(files.current) && desktopStatus().enabled) focusConversation(defaultConversation, hostName, process.cwd());
           launchDesktop('auto');
@@ -371,11 +382,12 @@ function serve() {
   process.stdin.on('end', async () => {
     accept(tail);
     await Promise.allSettled(pending);
+    detachCodex?.();
     hubClient.unregisterClient();
   });
 }
 
-process.on('exit', () => hubClient.unregisterClient());
+process.on('exit', () => { detachCodex?.(); hubClient.unregisterClient(); });
 process.on('SIGINT', () => process.exit(130));
 process.on('SIGTERM', () => process.exit(143));
 
