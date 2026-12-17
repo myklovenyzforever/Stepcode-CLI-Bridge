@@ -3,60 +3,44 @@
   document.title = panelTitle;
   const ticket = location.hash.slice(1);
   if (ticket) history.replaceState(null, '', '/');
-  let token, notify, previous, key;
+  let token, notify, binding, sequence = 0;
   const bar = document.createElement('div');
   bar.className = 'codex-strip';
-  bar.innerHTML = `<style>
-    .codex-strip {display:flex;gap:8px;padding:5px 10px 7px;align-items:center;border-bottom:1px solid var(--line)}
-    .codex-strip select {height:27px;min-height:27px;font-size:12px;padding:2px 6px;flex:1;min-width:0}
-    .codex-strip span {font-size:12px;color:var(--muted);white-space:nowrap}
-  </style><span>StepCode</span><select aria-label="选择 StepCode 对话"></select>`;
+  bar.setAttribute('role', 'status');
   document.querySelector('.tabs').before(bar);
-  const list = bar.querySelector('select');
   const request = (path, opts = {}) => fetch(path, { ...opts, redirect: 'error', credentials: 'omit',
-    headers: { ...opts.headers, 'X-Stepcode-Panel': token } });
+    headers: { ...opts.headers, 'X-Stepcode-Panel': token, 'X-Stepcode-Binding': binding || '' } });
   function lost() {
-    // A different workspace can still have a healthy tab, so the adapter's
-    // last-seen time alone cannot identify a disconnected restored tab.
     document.title = 'StepCode · 已断开';
-    key = null;
-    list.disabled = true;
-    list.replaceChildren(new Option('连接已失效，请关闭此标签页并重新点击胶囊', ''));
+    document.documentElement.dataset.codexScope = 'waiting';
+    bar.textContent = '连接已断开，请关闭此标签页并重新点击胶囊';
   }
   async function update() {
+    const version = ++sequence;
     const response = await request('/context');
     if (!response.ok) throw new Error('请从 Codex 右上角的 StepCode 胶囊重新打开面板。');
-    const { recent, pinned, current, uiStyle = 'codex' } = await response.json();
+    const next = await response.json();
+    if (version !== sequence) return;
+    const { current, reason, uiStyle = 'codex' } = next;
+    if (document.title !== panelTitle) document.title = panelTitle;
     if (window.sidecar.uiStyle !== uiStyle) {
       window.sidecar.uiStyle = uiStyle;
       document.documentElement.dataset.uiStyle = uiStyle;
       window.dispatchEvent(new Event('stepcode-style'));
     }
-    const next = JSON.stringify([recent.map(r => [r.conversationId, r.cwd]), pinned]);
-    if (next !== key) {
-      list.replaceChildren(new Option('自动 · 最近调用 StepCode 的对话', ''));
-      for (const item of recent) {
-        const text = [item.cwd?.split(/[\\/]/).at(-1), item.conversationId.slice(0, 14)].filter(Boolean).join(' · ');
-        list.add(new Option(text, item.conversationId));
-      }
-      list.value = pinned || '';
-      key = next;
-    }
-    if (document.title !== panelTitle) document.title = panelTitle;
-    list.disabled = false;
-    list.title = current.conversationId + '\n' + (current.cwd || '');
-    window.sidecar.conversationTitle = 'Codex · ' + current.conversationId.slice(0, 12);
-    if (previous !== current.conversationId) {
-      previous = window.sidecar.conversationId = current.conversationId;
-      notify?.(previous);
-    }
+    const status = current ? 'thread' : reason || 'waiting';
+    if (binding === next.binding && document.documentElement.dataset.codexScope === status) return;
+    binding = next.binding;
+    document.documentElement.dataset.codexScope = status;
+    const note = { ambiguous: '存在同名对话，请给当前聊天改一个独有的名称。',
+      unavailable: '暂时无法读取 Codex 对话索引，正在重试。', waiting: '等待 Codex 识别对话。新聊天发送首条消息后会自动连接。' };
+    bar.textContent = current ? ['跟随当前对话', current.workspaceName].filter(Boolean).join('  ·  ') : note[status];
+    bar.title = current?.title || '';
+    window.sidecar.conversationTitle = current?.title || '等待对话';
+    window.sidecar.conversationId = current?.conversationId || null;
+    notify?.(window.sidecar.conversationId);
+    window.dispatchEvent(new Event('stepcode-title'));
   }
-  list.onchange = async () => {
-    const result = await request('/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: list.value }) });
-    if (!result.ok) key = null;
-    await update();
-  };
   window.stepcodeCodex = true;
   window.sidecar = {
     onConversationChange(fn) { notify = fn; },
@@ -67,7 +51,9 @@
       await update();
     },
     async fetch(...args) {
+      const original = binding;
       await ready;
+      if (!window.sidecar.conversationId || binding !== original) throw new Error('等待当前对话。');
       return request(...args);
     }
   };
@@ -85,7 +71,7 @@
     document.body.append(app);
     const wake = () => { if (!document.hidden) update().catch(lost); };
     document.addEventListener('visibilitychange', wake);
-    setInterval(wake, 1200);
+    setInterval(wake, 450);
   })();
   ready.catch(lost);
 })();

@@ -221,10 +221,17 @@ dd { white-space: pre-wrap; }
 /* The picker is available in both appearances. Mode (light/dark) is independent. */
 .style-picker { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--soft); }
 .style-picker button { background: transparent; border: 0; color: var(--subtle); padding: 4px 13px; border-radius: 8px; }
+.history-range { display: flex; width: 100%; }
+.history-range button { flex: 1; }
 .style-picker button:hover { color: var(--ink); }
 .style-picker button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px #0002; font-weight: 600; }
 .appearance label:not(.check) { grid-template-columns: 1fr minmax(110px, 140px); align-items: center; }
 .tabs svg, .quota-meter, .quota-usage, .panel-brand { display: none; }
+.codex-strip { padding: 4px 10px 9px; font-size: 12px; color: var(--subtle); }
+.codex-strip::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--green,var(--on-ink)); }
+:root[data-codex-scope]:not([data-codex-scope="thread"]) .codex-strip { margin: 12px; padding: 12px; border-radius: 10px; background: var(--soft); }
+:root[data-codex-scope]:not([data-codex-scope="thread"]) .codex-strip::before { background: var(--warning-ink); }
+:root[data-codex-scope]:not([data-codex-scope="thread"]) body > :not(.codex-strip) { display: none; }
 
 /* Codex has its own neutral surfaces, including when mounted inside a themed host. */
 :root[data-ui-style="codex"] {
@@ -267,8 +274,6 @@ dd { white-space: pre-wrap; }
   [aria-checked="true"] .switch-track { background: var(--green); }
   .switch-track::after { width: 12px; height: 12px; background: white; }
   .codex-strip { padding: 0 16px 10px; border: 0; }
-  .codex-strip span { display: none; }
-  .codex-strip select { font-size: 12px; color: var(--subtle); height: 30px; }
   .tabs { gap: 3px; padding: 0 12px 10px; height: 42px; }
   .tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 9px; font-size: 12.5px; }
   .tabs button:is(:hover,[aria-selected="true"]) { color: var(--ink); background: var(--soft); }

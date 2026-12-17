@@ -5,14 +5,14 @@ description: Use Stepcode-CLI-Bridge when the user requests StepCode CLI tasks, 
 
 # Stepcode-CLI-Bridge
 
-1. 用户点名 StepCode 或明确委派时，先调用 `stepcode_models` 读取 `stepcodeAccess.enabled`、`effectiveDefaults` 与 `conversationId`。多对话共用同一连接时，优先传宿主提供的唯一对话 ID。没有宿主 ID 时，保留服务返回的 ID 并在后续调用中复用。不要把 StepCode 的 `threadId` 当成宿主对话 ID。
+1. 用户点名 StepCode 或明确委派时，先调用 `stepcode_models` 读取 `stepcodeAccess.enabled`、`effectiveDefaults` 与 `conversationId`。Windows Codex 桌面版中，优先使用宿主传递的线程身份。若收到 `CONVERSATION_REQUIRED`，在本对话的终端读取 `$env:CODEX_THREAD_ID`，传入该值作为 `conversationId` 重试。不得从当前前台窗口、工作目录或上次调用猜测身份。其他客户端多对话共用同一连接时，优先传宿主提供的唯一对话 ID。没有宿主 ID 时，保留服务返回的 ID 并在后续调用中复用。不要把 StepCode 的 `threadId` 当成宿主对话 ID。
 2. 只在当前对话已启用时委派，尊重宿主和用户的文件与权限边界。不要自行提升权限、切换对话绕过限制或在未授权时传递私密资料。全权限可执行命令并写入项目目录外。若权限不足，告知用户当前对话 ID 和所需权限。
 3. 使用 `stepcode_run`，传当前项目的绝对路径 `cwd`、清楚的 `prompt` 和模式。问答用 `ask`，审查用 `review`，这两种模式只读。编程用 `code`。默认沿用已有模型，用户指定时根据工具返回的锁定状态选用 `model`、`reasoningEffort` 或 `forceModel`。
 4. 对 `running` 状态使用相同的 `conversationId`、`jobId` 调用 `stepcode_wait`，直到终态。复核结果并报告实际模型、状态和验证情况。不要在等待期间重复提交任务或并发编辑同一文件。
 
 ## 查询和运行
 
-`stepcode_models` 默认返回授权和有效参数。传 `compact: false` 获取模型及账户额度，`forceRefresh: true` 刷新。用 `providersSummary` 查看各账户的 `quotaStatus`、`pools` 和 `checkedAt`。用 `stepcode_ui` 查询运行状态。用户要求打开面板时，若本机已启用 Codex 右侧栏或通用桌面组件，传 `openPanel: true` 和当前 `conversationId`。Windows Codex 模式使用右上角胶囊和内置浏览器标签页。胶囊和面板默认跟随最近一次工具调用，可通过面板下拉框锁定。Antigravity 会返回侧栏入口。
+`stepcode_models` 默认返回授权和有效参数。传 `compact: false` 获取模型及账户额度，`forceRefresh: true` 刷新。用 `providersSummary` 查看各账户的 `quotaStatus`、`pools` 和 `checkedAt`。用 `stepcode_ui` 查询运行状态。用户要求打开面板时，若本机已启用 Codex 右侧栏或通用桌面组件，传 `openPanel: true` 和当前 `conversationId`。Windows Codex 模式使用右上角胶囊和内置浏览器标签页。Codex 胶囊和面板自动跟随当前窗口选中的聊天。重名无法唯一匹配时，请使用不同的聊天名称。Antigravity 会返回侧栏入口。
 
 ```json
 {

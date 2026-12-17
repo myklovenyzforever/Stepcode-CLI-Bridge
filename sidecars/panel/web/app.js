@@ -150,7 +150,7 @@ scheduleScrollUpdate();
 
 function header() {
   const cid = scope.conversationId, title = cid ? state.conversationState?.title || window.sidecar?.conversationTitle || '当前对话' : '新建对话';
-  setText($('#conversation-title'), title);
+  setText($('#conversation-title'), window.stepcodeCodex ? window.sidecar.conversationTitle : title);
   $('#conversation-title').title = cid ? title + ' · #' + cid.slice(0, 8) : title;
   const armed = Boolean(!cid && (state.pendingToken || state.pendingRecord?.enabled || state.pendingNewConversationAccess));
   const on = cid ? Boolean(state.stepcodeAccess?.enabled) : armed;
@@ -248,7 +248,7 @@ function checkScope() {
   $('#toast').hidden = true; undoAction = null;
   mountViews(); header();
   void sync.refresh();
-  if (!previous.conversationId && next.conversationId && previous.windowId === next.windowId) {
+  if (!window.stepcodeCodex && !previous.conversationId && next.conversationId && previous.windowId === next.windowId) {
     // Hosts with an isolated panel scope can claim their own draft on the first CID transition.
     void pending.then(async snapshot => {
       const token = snapshot?.pendingToken || snapshot?.pendingRecord?.token;
@@ -335,6 +335,7 @@ try {
     }),
     onState: receive, onClock: checkScope, onOffline(message) { setText($('#offline'), message); $('#offline').hidden = !message; } });
   for (const event of ['popstate', 'hashchange', 'focus']) window.addEventListener(event, checkScope);
+  window.addEventListener('stepcode-title', () => { header(); });
   window.sidecar?.onConversationChange?.(event => {
     const data = typeof event === 'string' || event === null ? { conversationId: event } : event ?? window.sidecar;
     if (data && typeof data === 'object' && 'conversationId' in data) {

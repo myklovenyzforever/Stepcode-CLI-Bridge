@@ -411,6 +411,37 @@ async function hideUndo() {
   await roundtrip('draft');
 }
 
+async function codexHistory() {
+  stage = 'Codex foreground chat and history isolation';
+  const win = frame.contentWindow;
+  win.stepcodeCodex = true;
+  win.sidecar = { conversationTitle: '代码' };
+  async function switchTo(id, title) {
+    win.sidecar.conversationTitle = title;
+    win.history.replaceState(null, '', '/?conversationId=' + id + '&windowId=codex');
+    win.dispatchEvent(new win.Event('popstate'));
+    await wait(() => q('#conversation-title').textContent === title && !q('#access').disabled, 'switched to ' + title);
+  }
+  await switchTo('other-chat', '代码');
+  await tab('history');
+  const only = id => qa('.conv-group').length === 1 && q('.conv-group').dataset.key === id;
+  await wait(() => only('other-chat') && qa('.history-row').length === 3, 'only selected chat');
+  check(q('[data-range=current]').getAttribute('aria-pressed') === 'true', 'default Codex range');
+  q('[data-range=all]').click();
+  await wait(() => qa('.conv-group').length === 2 && q('.conv-group').dataset.key === 'other-chat', 'all, current first');
+  await switchTo('pane', '论文');
+  await wait(() => only('pane') && q('[data-range=current]').getAttribute('aria-pressed') === 'true', 'no filters leaked across chats');
+  await switchTo('other-chat', '代码');
+  await wait(() => only('other-chat'), 'return to original chat');
+  await switchTo('archived-codex', '较早对话');
+  await wait(() => only('archived-codex'), 'older active conversation');
+  q('[data-range=all]').click();
+  await wait(() => qa('.conv-group').length === 3 && q('.conv-group').dataset.key === 'archived-codex', 'current pinned outside first page');
+  q('.older').click();
+  await wait(() => q('.older').hidden, 'last global page');
+  check(qa('[data-key="old-codex-job"]').length === 1, 'pinned record deduplicated');
+}
+
 async function realCapsule() {
   stage = 'actual fixed-width capsule geometry, brand, running speed/duration, quota refresh and clamped fallback';
   frame.style.width = '600px';
@@ -484,6 +515,7 @@ try {
   await steer(a, b);
   await history();
   await hideUndo();
+  await codexHistory();
   await realCapsule();
   await post('/report', { ok: true, ...result, browser: navigator.userAgent.match(/(?:HeadlessChrome|Chrome)\/([\d.]+)/)?.[1] });
 } catch (error) {

@@ -64,6 +64,34 @@ namespace StepCode {
       if (Handle != IntPtr.Zero) DestroyHandle();
       Report("hidden");
     }
+    // The outer document is Codex. Embedded browser documents must not select a chat.
+    static AutomationElement HostDocument(IntPtr target) {
+      var root = AutomationElement.FromHandle(target);
+      return root.FindFirst(TreeScope.Descendants, new AndCondition(
+        new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
+        new PropertyCondition(AutomationElement.AutomationIdProperty, "RootWebArea")));
+    }
+    AutomationElement document;
+    IntPtr documentOwner;
+    int reading, sample;
+    void ObserveThread() {
+      var target = owner;
+      if (target == IntPtr.Zero || !IsWindow(target) || IsIconic(target)) return;
+      if (sample++ % 2 != 0 || Interlocked.Exchange(ref reading, 1) != 0) return;
+      ThreadPool.QueueUserWorkItem(delegate {
+        try {
+          if (target != documentOwner || document == null) {
+            document = HostDocument(target);
+            documentOwner = target;
+          }
+          string title = document == null ? "" : document.Current.Name;
+          if (owner == target) Emit("scope " + new JavaScriptSerializer().Serialize(title));
+        } catch {
+          document = null;
+          if (owner == target) Emit("scope null");
+        } finally { Interlocked.Exchange(ref reading, 0); }
+      });
+    }
     void Tick() {
       if (done) { Hide(); Application.ExitThread(); return; }
       string line;
@@ -92,6 +120,7 @@ namespace StepCode {
           }
         }
       }
+      ObserveThread();
       if (!view.visible || owner == IntPtr.Zero || !IsWindow(owner) || IsIconic(owner)) { Hide(); return; }
       Rect bounds;
       if (!GetClientRect(owner, out bounds)) { Hide(); return; }

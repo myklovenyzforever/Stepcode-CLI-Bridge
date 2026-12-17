@@ -16,7 +16,7 @@ const plugins = agy ? resolve(resolveGeminiBaseDir(), 'config', 'plugins')
   : host === 'codex' ? join(marketplace, 'plugins') : join(resolveBridgeDataDir(), 'plugins');
 const target = join(plugins, pluginName);
 const required = [
-  'codex/Capsule.cs', 'codex/host.ps1', 'codex/adapter.mjs', 'codex/session.mjs', 'codex/panel.mjs', 'codex/panel.js',
+  'codex/Capsule.cs', 'codex/host.ps1', 'codex/adapter.mjs', 'codex/session.mjs', 'codex/panel.mjs', 'codex/panel.js', 'codex/threads.mjs',
   'desktop/launcher.mjs', 'desktop/main.mjs', 'desktop/preload.cjs', 'desktop/client.js', 'desktop/host.ps1', 'desktop/window.mjs',
   'mcp.json', 'LICENSE', 'CHANGELOG.md', 'README.md', 'package.json', 'plugin.json', 'mcp_config.json', 'assets/logo.svg',
   'bridge-daemon.mjs', 'lib/paths.mjs', 'lib/store.mjs', 'lib/stepcode-client.mjs', 'lib/stepcode-config.mjs',

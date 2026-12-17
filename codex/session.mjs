@@ -6,7 +6,7 @@ import { attachCodex, codexEnabled, codexStatus, ownsCodexWindow } from './adapt
 const parent = Number(process.argv[2]);
 if (!Number.isSafeInteger(parent) || parent <= 0 || !isProcessAlive(parent) || !codexEnabled()) process.exit(0);
 const client = new HubClient({ role: 'codex-window' });
-const detach = attachCodex(client, 'codex-window', 'window');
+const detach = attachCodex(client, 'window');
 const timer = setInterval(() => {
   const status = codexStatus();
   if (!status.enabled || !isProcessAlive(parent) || (status.running && !ownsCodexWindow())) {

@@ -9,6 +9,8 @@ import { desktopStatus, files, focusConversation, launchDesktop } from '../deskt
 
 import { attachCodex, codexEnabled, codexStatus, requestCodexPanel } from '../codex/adapter.mjs';
 
+import { codexCaller } from '../codex/threads.mjs';
+
 const sidecar = isAntigravity();
 let detachCodex;
 let hostName = 'CLI';
@@ -16,7 +18,7 @@ const defaultConversation = process.env.STEPCODE_BRIDGE_CONVERSATION_ID?.trim()
   || process.env.CODEX_THREAD_ID?.trim() || 'mcp-' + randomUUID();
 const origin = {
   conversationId: { type: 'string', description: sidecar ? 'Current host conversation ID.'
-    : 'Stable ID for this chat. Omit for a connection-local ID. Reuse the returned ID after reconnecting.' },
+    : 'On Codex desktop pass the current chat CODEX_THREAD_ID from the calling shell. For other clients use a stable chat ID or omit for a connection-local ID.' },
   cwd: { type: 'string', description: 'Absolute workspace directory. Pass the project path when the host launches MCP elsewhere.' },
   ...(sidecar ? { windowId: { type: 'string' }, draftId: { type: 'string' } } : {}),
 };
@@ -212,17 +214,18 @@ function toolErr(err) {
   };
 }
 
-async function handleToolCall(name, args = {}) {
+async function handleToolCall(name, args = {}, meta) {
   if (sidecar) return dispatch(name, args);
   // A shared daemon inherits the FIRST client's cwd. Always resolve paths in the caller.
-  const conversationId = args.conversationId?.trim() || defaultConversation;
+  const follow = detachCodex && codexEnabled();
+  const conversationId = follow ? codexCaller(meta, args.conversationId) : args.conversationId?.trim() || defaultConversation;
   const params = { ...(name === 'stepcode_wait' ? { waitSec: 20 } : {}), ...args, conversationId };
   if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
     params.cwd = resolve(args.cwd || '.');
   }
-  if (detachCodex && codexEnabled()) {
+  if (follow) {
     try {
-      focusConversation(conversationId, 'Codex', params.cwd || process.cwd());
+      // Background jobs keep their caller. They must not select the foreground UI.
       if (name === 'stepcode_ui' && args.openPanel === true) requestCodexPanel();
     } catch (err) { console.error('[codex-ui]', err.message); }
   } else if (existsSync(files.desktop) && desktopStatus().enabled) {
@@ -293,7 +296,7 @@ async function handleJsonRpc(msg) {
     if (method === 'initialize') {
       hostName = String(params?.clientInfo?.name || 'MCP');
       if (!sidecar && process.platform === 'win32' && /codex/i.test(hostName)) {
-        detachCodex ??= attachCodex(hubClient, defaultConversation);
+        detachCodex ??= attachCodex(hubClient);
       }
       if (!sidecar && existsSync(files.desktop) && !(detachCodex && codexEnabled())) {
         try {
@@ -334,7 +337,7 @@ async function handleJsonRpc(msg) {
       const toolName = params?.name;
       const toolArgs = params?.arguments || {};
       try {
-        const res = await handleToolCall(toolName, toolArgs);
+        const res = await handleToolCall(toolName, toolArgs, params?._meta);
         if (hasId) writeResponse({ jsonrpc: '2.0', id, result: toolOk(res) });
       } catch (err) {
         if (hasId) writeResponse({ jsonrpc: '2.0', id, result: toolErr(err) });

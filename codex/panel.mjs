@@ -35,7 +35,7 @@ export async function startPanel(hub, scope) {
           res.setHeader('Content-Type', 'application/json');
           return finish(200, JSON.stringify(scope.read()));
         }
-        if (!path.startsWith('/api/') && !(req.method === 'POST' && ['/pin', '/style'].includes(path))) return finish(404);
+        if (!path.startsWith('/api/') && !(req.method === 'POST' && path === '/style')) return finish(404);
       }
       let body;
       if (req.method === 'POST') {
@@ -54,10 +54,22 @@ export async function startPanel(hub, scope) {
           scope.style(uiStyle);
           return finish(204);
         }
-        if (path === '/pin') return finish(scope.pin(JSON.parse(body).conversationId) ? 204 : 400);
+      }
+      // Tabs can survive a chat switch. Reject writes made by an old view, including A → B → A.
+      const { binding, current } = scope.read();
+      if (path.startsWith('/api/') && (!current || req.headers['x-stepcode-binding'] !== binding)) return finish(409, '对话已切换，请等待面板更新。');
+      if (body && !['/api/thread', '/api/run', '/api/wait', '/api/steer', '/api/cancel'].includes(path)) {
+        const { conversationId } = JSON.parse(body);
+        if (conversationId && conversationId !== current.conversationId) return finish(409, '此操作属于其他对话。');
       }
       const result = await route(new Request('stepbridge://app' + path + url.search, { method: req.method, body }));
+      if (path.startsWith('/api/') && scope.read().binding !== binding) return finish(409, '对话已切换，请等待面板更新。');
       for (const [name, value] of result.headers) res.setHeader(name, value);
+      if (result.ok && path === '/api/history') {
+        const page = await result.json();
+        if (page.groups) page.groups = scope.history(page.groups);
+        return finish(result.status, JSON.stringify(page));
+      }
       finish(result.status, Buffer.from(await result.arrayBuffer()));
     } catch { if (!res.headersSent) finish(400); else res.destroy(); }
   });

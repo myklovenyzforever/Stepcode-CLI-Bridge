@@ -10,7 +10,7 @@ const pages = new Map();
 const groupOpen = new Map();
 function pageFor(scope) {
   const key = scope.conversationId || scopeKey(scope);
-  if (!pages.has(key)) pages.set(key, { filters: { search: '', status: '', since: '', until: '', model: '', scopeMode: 'all' },
+  if (!pages.has(key)) pages.set(key, { filters: { search: '', status: '', since: '', until: '', model: '', scopeMode: window.stepcodeCodex ? 'current' : 'all' },
     items: [], groups: [], count: 0, cursor: null, hasMore: false, loaded: 0, stamp: null });
   return pages.get(key);
 }
@@ -35,7 +35,13 @@ function previewMessages(messages) {
 }
 
 function createHistory(root, ctx) {
+  // A newly mounted Codex conversation always opens on its own records.
+  if (window.stepcodeCodex) { pages.clear(); groupOpen.clear(); }
   root.innerHTML = `<div class="card"><div class="section-head"><h2>调用记录</h2><span class="count muted"></span></div>
+    <div class="style-picker history-range" role="group" aria-label="历史范围" hidden>
+      <button type="button" data-range="current">当前对话</button>
+      <button type="button" data-range="all">全部对话</button>
+    </div>
     <form class="history-filters stack"><label>搜索<input type="search" name="search" aria-describedby="search-scope"></label>
       <span class="muted" id="search-scope">搜索范围：预览、路径、Job/Thread ID</span>
       <label>范围<select name="scopeMode"><option value="all">全部对话（按对话分组）</option><option value="current">仅当前对话</option></select></label>
@@ -63,6 +69,18 @@ function createHistory(root, ctx) {
       <div class="history-inspector"></div></dialog>`;
   const $ = selector => root.querySelector(selector);
   const form = $('.history-filters'), older = $('.older'), rows = $('.history-list'), drawer = $('dialog');
+  const range = $('.history-range'), modeField = form.elements.scopeMode;
+  if (window.stepcodeCodex) {
+    modeField.closest('label').hidden = true;
+    range.hidden = false;
+    for (const choice of range.querySelectorAll('button')) {
+      choice.onclick = () => {
+        if (!currentPage || modeField.value === choice.dataset.range) return;
+        modeField.value = choice.dataset.range;
+        applyFilters();
+      };
+    }
+  }
   const threads = $('.thread-index'), preview = $('.thread-preview'), composer = $('.continue-form');
   const inspector = createInspector($('.history-inspector'), ctx);
   setOptions(form.elements.status, [['', '全部状态'], ...Object.entries(statusLabels)], '');
@@ -95,21 +113,23 @@ function createHistory(root, ctx) {
       .map((group, index) => ({ ...group, defaultOpen: hasCurrent ? group.isCurrent : index === 0 }));
   }
   function groupTitle(group) {
+    if (window.stepcodeCodex && group.isCurrent && window.sidecar?.conversationTitle) return window.sidecar.conversationTitle;
     return group.conversationTitle || (group.conversationId === '__unassigned__' ? '未归属对话' : '#' + group.conversationId.slice(0, 8));
   }
   function createGroup(group) {
     const node = el('details', 'conv-group');
     node.dataset.key = group.conversationId;
+    node.dataset.openKey = JSON.stringify([ctx.scope.conversationId, group.conversationId]);
     node.innerHTML = `<summary class="conv-group-head"><span class="conv-group-title"><strong></strong><span class="badge conv-current" hidden>当前</span></span>
       <span class="conv-group-meta muted"></span></summary><div class="conv-group-items"></div>`;
     node.querySelector('summary').addEventListener('click', () => {
-      queueMicrotask(() => groupOpen.set(group.conversationId, node.open));
+      queueMicrotask(() => groupOpen.set(node.dataset.openKey, node.open));
     });
     return node;
   }
   function updateGroup(node, group) {
     node.dataset.conversationId = group.conversationId;
-    node.open = groupOpen.has(group.conversationId) ? groupOpen.get(group.conversationId) : group.defaultOpen;
+    node.open = groupOpen.has(node.dataset.openKey) ? groupOpen.get(node.dataset.openKey) : group.defaultOpen;
     setText(node.querySelector('.conv-group-title strong'), groupTitle(group));
     node.querySelector('.conv-current').hidden = !group.isCurrent;
     setText(node.querySelector('.conv-group-meta'), [group.workspaceName, group.count + ' 条', formatTime(group.latestAt)].filter(Boolean).join(' · '));
@@ -126,6 +146,11 @@ function createHistory(root, ctx) {
   function paintPage() {
     if (!currentPage) return;
     const { items, count, loaded, hasMore } = currentPage;
+    if (window.stepcodeCodex) {
+      for (const choice of range.querySelectorAll('button')) {
+        choice.setAttribute('aria-pressed', String(choice.dataset.range === currentPage.filters.scopeMode));
+      }
+    }
     setText($('.count'), loaded ? '共 ' + count + ' 条' : '');
     setText($('.history-note'), errorText || (!loaded ? '正在读取…' : items.length ? '' : '没有符合条件的记录'));
     $('.history-note').hidden = Boolean(loaded && items.length && !errorText);
@@ -154,6 +179,14 @@ function createHistory(root, ctx) {
         cursor = result.hasMore ? result.nextCursor : null;
         read++;
       } while (cursor && read < pagesToRead);
+      // The latest global page might contain only newer work from other chats.
+      if (window.stepcodeCodex && !more && page.filters.scopeMode === 'all' && cursor &&
+          scope.conversationId && !groups.has(scope.conversationId)) {
+        const own = await get('/api/history', { ...scope, historyScope: 'current', ...params(page.filters), limit: PAGE_SIZE }, controller.signal);
+        if (pageRequest !== controller || scope !== ctx.scope || page !== currentPage || !active()) return;
+        for (const group of own.groups || []) groups.set(group.conversationId, group);
+        items.push(...(own.items || []));
+      }
       Object.assign(page, { items: [...new Map(items.map(row => [row.jobId, row])).values()], groups: [...groups.values()], count: result.totalCount,
         hasMore: Boolean(cursor), cursor, loaded: more ? page.loaded + read : read, stamp });
     } catch (error) {
@@ -164,7 +197,7 @@ function createHistory(root, ctx) {
   }
   function applyFilters() {
     clearTimeout(timer);
-    if (!active()) return;
+    if (!active() || !currentPage) return;
     const filters = Object.fromEntries(new FormData(form));
     if (filters.since && filters.until && filters.since > filters.until) {
       errorText = '截止日期须晚于或等于起始日期。'; paintPage(); return;
@@ -313,7 +346,7 @@ function createHistory(root, ctx) {
         errorText = '';
         paintPage();
       }
-      wantedStamp = JSON.stringify([state.totalCount, state.items?.[0]?.jobId, state.items?.[0]?.revision, page.filters]);
+      wantedStamp = JSON.stringify([state.totalCount, state.items?.[0]?.jobId, state.items?.[0]?.revision, window.stepcodeCodex ? state.stateVersion : null, page.filters]);
       if (!pageRequest && (!page.loaded || page.stamp !== wantedStamp)) void load();
       if (drawer.open && selected) {
         if (selected.jobId) void inspector.show(selected);

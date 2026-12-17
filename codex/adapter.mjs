@@ -5,8 +5,8 @@ import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { BRIDGE_INFO, PLUGIN_ROOT, isProcessAlive, readJsonSafeSync as read, writeJsonAtomicSync as write } from '../lib/paths.mjs';
-import { data, files, focusConversation } from '../desktop/launcher.mjs';
-import { rememberScope } from '../desktop/window.mjs';
+import { data, files } from '../desktop/launcher.mjs';
+import { CodexSelection } from './threads.mjs';
 import { HubClient } from '../mcp/hub-client.mjs';
 import { startPanel } from './panel.mjs';
 
@@ -19,7 +19,7 @@ export function codexStatus() {
   const info = read(status);
   const running = Boolean(owner?.pid && isProcessAlive(owner.pid) && owner.pid === info?.pid);
   return { enabled: codexEnabled(), running, visible: running && info.visible,
-    ...(running ? { uiStyle: info.uiStyle, lifetime: info.lifetime, active: info.active, panel: info.panel, error: info.error, version: info.version } : {}) };
+    ...(running ? { scope: info.scope, uiStyle: info.uiStyle, lifetime: info.lifetime, active: info.active, panel: info.panel, error: info.error, version: info.version } : {}) };
 }
 
 export const ownsCodexWindow = () => read(lock)?.pid === process.pid;
@@ -37,9 +37,7 @@ export async function configureCodex(action, cid) {
       try {
         const show = body => client.callApi('/api/capsule-visibility', { method: 'POST', body: { ...body, visible: true } });
         await show({ scope: 'all' });
-        const conversationId = cid || read(prefs)?.pinned || read(files.current)?.conversationId;
-        if (conversationId) await show({ scope: 'conversation', conversationId });
-        if (cid) focusConversation(cid, 'Codex', process.cwd());
+        if (cid) await show({ scope: 'conversation', conversationId: cid });
       } finally { client.unregisterClient(); }
     }
     write(config, { enabled: action === 'on' });
@@ -93,24 +91,19 @@ function acquire() {
   catch { return false; }
 }
 
-export function attachCodex(hub, defaultId, lifetime = 'mcp') {
+export function attachCodex(hub, lifetime = 'mcp') {
   let timer, running = false, closed = false, panel, native, lastView, lastOutput;
   let opening = 0, selected = 0, busy = false, lastRequest = 0, viewId;
   const state = { pid: process.pid, lifetime, version: BRIDGE_INFO.version, visible: false, active: false, panel: false };
-  let saved;
-  const current = () => saved.recent.find(r => r.conversationId === saved.pinned) || saved.recent[0];
-  const summary = () => ({ ...saved, current: current() });
-  function remember() {
-    const item = read(files.current) || { conversationId: defaultId, client: 'Codex', at: 0 };
-    if (saved.recent[0]?.at === item.at && saved.recent[0]?.conversationId === item.conversationId) return;
-    saved.recent = rememberScope(saved.recent, item, saved.pinned);
-    write(prefs, saved);
-  }
-  function pin(id) {
-    if (id !== '' && !saved.recent.some(r => r.conversationId === id)) return false;
-    saved.pinned = id;
-    write(prefs, saved);
-    return true;
+  let saved, selection, registered;
+  const current = () => selection.snapshot.current;
+  const summary = () => ({ ...selection.snapshot, uiStyle: saved.uiStyle || 'codex' });
+  function observe(title) {
+    if (!selection.observe(title)) return;
+    registered = lastView = viewId = null;
+    state.scope = selection.snapshot.reason || 'thread';
+    state.conversationId = current()?.conversationId || null;
+    send({ visible: false });
   }
   function style(uiStyle) {
     const next = { ...saved, uiStyle };
@@ -132,13 +125,16 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
     native?.stdin.end();
     native = undefined;
     panel?.close(); panel = undefined;
+    selection.threads.close();
     try { if (read(lock)?.pid === process.pid) rmSync(lock, { force: true }); } catch { /* stale owner is checked at startup */ }
   }
   function stop() { closed = true; clearTimeout(timer); release(); }
   async function action(line) {
     if (!running) return;
     const [name, arg] = line.split(' ');
-    if (name === 'visible' || name === 'hidden') {
+    if (name === 'scope') {
+      observe(JSON.parse(line.slice(6)));
+    } else if (name === 'visible' || name === 'hidden') {
       state.visible = name === 'visible';
       state.active = state.visible && line.endsWith(' active');
     } else if (name === 'error') {
@@ -166,10 +162,11 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
     running = true;
     lastOutput = lastView = null;
     opening = selected = 0;
-    saved = read(prefs, { recent: [] });
+    saved = read(prefs, {});
+    selection = new CodexSelection(); registered = null;
     Object.assign(state, { visible: false, active: false, error: null, panel: false });
-    remember();
-    panel = await startPanel(hub, { read: summary, pin, style });
+    state.scope = 'waiting'; state.conversationId = null;
+    panel = await startPanel(hub, { read: summary, style, history: groups => selection.history(groups) });
     if (closed || !running) { panel.close(); return; }
     const child = native = spawn('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-STA','-File',join(PLUGIN_ROOT,'codex','host.ps1')],
       { windowsHide: true, stdio: ['pipe','pipe','pipe'] });
@@ -189,11 +186,22 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
       if (!running) await start();
       if (!running) return;
       if (read(lock)?.pid !== process.pid) { release(); return; }
-      remember();
-      const cid = current().conversationId;
+      if (Date.now() - selection.lastSeen > 2400) observe(null);
+      const target = selection.snapshot;
+      const cid = target.current?.conversationId || '';
+      if (cid && registered !== target) {
+        const { title, workspacePath } = target.current;
+        await hub.callApi('/api/window', { method: 'POST', body: {
+          windowId: 'stepcode-codex', host: 'codex', conversationId: cid, conversationTitle: title, workspacePath,
+        }, timeoutMs: 3000 });
+        if (!running || selection.snapshot !== target) return;
+        registered = target;
+      }
       const snapshot = await hub.callApi('/api/state?view=capsule&conversationId=' + encodeURIComponent(cid), { timeoutMs: 4000 });
-      if (!running || cid !== current().conversationId) return;
+      if (!running || selection.snapshot !== target) return;
       const view = { ...capsuleView(snapshot, saved.uiStyle), busy };
+      if (!cid) Object.assign(view, { enabled: false, model: target.reason === 'ambiguous' ? '同名对话' : '等待对话',
+        effort: '—', quota: '--', job: '' });
       state.uiStyle = view.style;
       if (JSON.stringify(view) !== JSON.stringify(lastView)) {
         if (view.cid !== lastView?.cid || view.enabled !== lastView?.enabled) viewId = randomUUID();
@@ -220,7 +228,7 @@ export function attachCodex(hub, defaultId, lifetime = 'mcp') {
       if (running && !native) release();
       if (running) { state.error = 'reconnecting'; send({ visible: false }); lastView = null; }
     } finally {
-      if (!closed) timer = setTimeout(tick, running ? (lastView?.job ? 500 : 900) : 2500);
+      if (!closed) timer = setTimeout(tick, running ? (lastView?.job ? 400 : 550) : 2500);
     }
   }
   void tick();

@@ -720,7 +720,7 @@
       delete window[GLOBAL_KEY];
     }
   }
-  const self = { instanceId, ownerId, version:cfg.version || '3.1.2', isOpen:() => false,
+  const self = { instanceId, ownerId, version:cfg.version || '3.2.0', isOpen:() => false,
     hide:() => visibility({ ...scope(), scope:cid ? 'conversation' : 'draft', visible:false }),
     getState:() => state, updateState, deliverRpcResponses, dispose, destroy:dispose };
   window[GLOBAL_KEY] = self;

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { capsuleWindow } from './helpers/capsule-dom.mjs';
 import { startPanel } from '../codex/panel.mjs';
+import { CodexSelection, CodexThreads, codexCaller } from '../codex/threads.mjs';
 import { capsuleView } from '../codex/adapter.mjs';
 import { desktopProtocol, placement, rememberScope } from '../desktop/window.mjs';
 import { HttpBridgeServer } from '../lib/http-bridge.mjs';
@@ -135,6 +136,10 @@ test('system headless browser exercises the live Sidecar and the capsule at meas
   const messages = Array.from({ length: 7 }, (_, i) => ({ role: i % 2 ? 'user' : 'assistant', content: 'message ' + i + '\n\n```js\n  value\n```' }));
   write(sessionFile, { id: threadId, file: sessionFile, messages });
   hub.store.saveThreadMeta(threadId, { ...scope, sessionFile });
+  // Older than the global first page, so an all-chats view must explicitly pin it.
+  hub.store.createJob({ jobId: 'old-codex-job', conversationId: 'archived-codex', cwd: work, prompt: 'early', model: 'step-5' });
+  hub.store.finishJob('old-codex-job', { status: 'completed', responseText: 'done' });
+  await new Promise(resolve => setTimeout(resolve, 10));
   for (let i = 0; i < 28; i++) {
     const jobId = 'history-' + String(i).padStart(2, '0');
     hub.store.createJob({ ...scope, threadId, jobId, prompt: '历史记录 ' + i, model: 'step-5' });
@@ -294,9 +299,9 @@ test('Desktop capsule applies the current scope and reports the rendered switch 
 test('Codex tab requires a single-use ticket and same-origin session on allowlisted routes', async t => {
   const calls = [];
   const current = { conversationId: 'cx-example' };
-  let uiStyle = 'codex';
+  let uiStyle = 'codex', binding = '1';
   const panel = await startPanel({ callApi: async (path, options) => { calls.push(path); return { ok: true }; } },
-    { read: () => ({ current, recent: [current], uiStyle }), style: value => { uiStyle = value; }, pin: id => id === current.conversationId });
+    { read: () => ({ current, binding, uiStyle }), style: value => { uiStyle = value; } });
   t.after(() => panel.close());
   const first = new URL(panel.open());
   const { origin, hash } = new URL(panel.open());
@@ -317,7 +322,7 @@ test('Codex tab requires a single-use ticket and same-origin session on allowlis
   assert.equal((await post('/connect', { ...ticket, origin: 'https://invalid.example' })).status, 403);
   const granted = await post('/connect', ticket);
   assert.equal(granted.status, 200);
-  const auth = { 'X-Stepcode-Panel': await granted.text() };
+  const auth = { 'X-Stepcode-Panel': await granted.text(), 'X-Stepcode-Binding': binding };
   assert.equal((await post('/connect', ticket)).status, 403);
   assert.equal((await get('/context', { ...auth, origin: 'http://localhost:9999' })).status, 403);
   assert.equal((await post('/api/access', { ...auth, origin: 'null' })).status, 403);
@@ -325,8 +330,11 @@ test('Codex tab requires a single-use ticket and same-origin session on allowlis
   assert.equal((await get('/../plugin.json', auth)).status, 404);
   assert.equal((await get('/capsule', auth)).status, 404);
   assert.equal((await post('/api/settings', { ...auth, 'Content-Type': 'text/plain' })).status, 415);
-  assert.equal((await post('/pin', auth)).status, 400);
-  assert.equal((await post('/pin', auth, JSON.stringify(current))).status, 204);
+  assert.equal((await post('/pin', auth)).status, 404);
+  assert.equal((await post('/api/settings', auth, '{"conversationId":"other"}')).status, 409);
+  binding = '3';
+  assert.equal((await post('/api/access', auth, JSON.stringify(current))).status, 409);
+  auth['X-Stepcode-Binding'] = binding;
   assert.deepEqual((await (await get('/context', auth)).json()).current, current);
   assert.equal((await post('/style', {}, '{"uiStyle":"agy"}')).status, 403);
   assert.equal((await get('/style', auth)).status, 404);
@@ -345,10 +353,10 @@ test('Codex tab requires a single-use ticket and same-origin session on allowlis
 
 test('Codex stops advertising a disconnected panel for reuse and restores it on recovery', async () => {
   let wake, online = true;
-  const list = { replaceChildren() {}, add() {} };
+  const list = { setAttribute() {} };
   const document = {
     documentElement: { dataset: {} }, body: { append() {} },
-    createElement: () => ({ querySelector: () => list }),
+    createElement: () => list,
     querySelector: () => ({ before() {} }), addEventListener() {},
   };
   const current = { conversationId: 'example' };
@@ -356,18 +364,18 @@ test('Codex stops advertising a disconnected panel for reuse and restores it on 
     document, window: { dispatchEvent() {} }, Event, location: { hash: '' },
     sessionStorage: { getItem: () => 'test-panel' }, Option: class {},
     setInterval: fn => { wake = fn; },
-    fetch: async () => ({ ok: online, json: async () => ({ current, recent: [current] }) }),
+    fetch: async () => ({ ok: online, json: async () => ({ current, binding: '1' }) }),
   };
   vm.runInNewContext(read('codex/panel.js'), context);
   await until(() => wake, 'panel connected');
   assert.equal(document.title, 'StepCode · 控制面板');
   online = false;
   wake();
-  await until(() => list.disabled, 'stale panel disabled');
+  await until(() => document.documentElement.dataset.codexScope === 'waiting', 'stale panel disabled');
   assert.equal(document.title, 'StepCode · 已断开');
   online = true;
   wake();
-  await until(() => !list.disabled, 'panel recovered');
+  await until(() => document.documentElement.dataset.codexScope === 'thread', 'panel recovered');
   assert.equal(document.title, 'StepCode · 控制面板');
 });
 
@@ -384,4 +392,78 @@ test('Codex child control reflects the scoped access, quota, visibility, model a
   assert.equal(capsuleView(state).model, 'active');
   state.conversationStates.right = { capsuleHidden: true };
   assert.equal(capsuleView(state).visible, false);
+});
+
+const chatA = '11111111-1000-4000-8000-000000000001';
+const chatB = '11111111-1000-4000-8000-000000000002';
+
+test('Codex resolves the latest title, refuses ambiguous or missing chats and invalidates stale tabs', t => {
+  const { home } = createHub(t);
+  const index = join(home, 'session_index.jsonl');
+  const line = (id, thread_name) => JSON.stringify({ id, thread_name }) + '\n';
+  const rows = line(chatA, '旧标题') + line(chatA, '论文') + line(chatB, '代码');
+  writeFileSync(index, rows);
+  const threads = new CodexThreads(home), selection = new CodexSelection(threads);
+  t.after(() => threads.close());
+  assert.equal(threads.find('旧标题').current, undefined);
+  assert.equal(selection.observe('论文', 1), true);
+  const first = selection.snapshot;
+  assert.equal(first.current.conversationId, chatA);
+  assert.equal(selection.observe('代码', 2), true);
+  assert.equal(selection.snapshot.current.conversationId, chatB);
+  assert.equal(selection.observe('论文', 3), true);
+  assert.notEqual(selection.snapshot.binding, first.binding);
+  writeFileSync(index, rows + line(chatB, '论文') + '{');
+  assert.equal(selection.observe('论文', 4000), true);
+  assert.equal(selection.snapshot.reason, 'ambiguous');
+  assert.equal(selection.snapshot.current, undefined);
+  assert.equal(selection.observe(null, 4001), true);
+  assert.equal(selection.snapshot.reason, 'waiting');
+  const groups = selection.history([{ conversationId: chatA }, { conversationId: 'mcp-' + chatB }]);
+  assert.equal(groups[0].conversationTitle, '论文');
+  assert.match(groups[1].conversationTitle, /旧版连接/);
+});
+
+test('Codex caller identity follows the invoking thread, never the last selected chat', () => {
+  assert.equal(codexCaller({ 'codex/thread-id': chatA }, undefined, {}), chatA);
+  assert.equal(codexCaller({}, chatB, {}), chatB);
+  assert.equal(codexCaller({}, undefined, { CODEX_THREAD_ID: chatB }), chatB);
+  assert.throws(() => codexCaller({ threadId: chatA }, chatB, {}), { errorCode: 'CONVERSATION_MISMATCH' });
+  assert.throws(() => codexCaller({}, undefined, {}), { errorCode: 'CONVERSATION_REQUIRED' });
+});
+
+test('two Codex chats sharing a workspace keep separate permissions, jobs, contexts and histories', async t => {
+  const { hub, work } = createHub(t);
+  const select = (conversationId, conversationTitle) => hub.registerWindow({
+    host: 'codex', windowId: 'codex', conversationId, conversationTitle, workspacePath: work,
+  });
+  select(chatA, '论文');
+  assert.equal(hub.store._enrichJobConversation({ cwd: work }).conversationId, null);
+  hub.updateConversationState(chatA, { enabled: true, model: 'stepfun/step-5', reasoningEffort: 'max', sandbox: 'read-only' });
+  await hub.setCapsuleVisibility({ conversationId: chatA, scope: 'conversation', visible: false });
+  hub.store.createJob({ jobId: 'job-a', prompt: 'A', conversationId: chatA, cwd: work });
+  select(chatB, '代码');
+  hub.updateConversationState(chatB, { enabled: false, reasoningEffort: 'high', sandbox: 'full-access' });
+  const b = hub.getCapsuleSnapshot({ conversationId: chatB });
+  assert.equal(b.activeJobs.length, 0);
+  assert.equal(b.stepcodeAccess.enabled, false);
+  assert.ok(!b.conversationStates[chatB].capsuleHidden);
+  assert.equal(b.effectiveDefaults.reasoningEffort, 'high');
+  assert.equal(hub.getCapsuleSnapshot({ conversationId: chatA }).activeJobs[0].jobId, 'job-a');
+  hub.store.finishJob('job-a', { status: 'completed', responseText: 'A' });
+  hub.store.createJob({ jobId: 'job-b', prompt: 'B', conversationId: chatB, cwd: work });
+  hub.store.finishJob('job-b', { status: 'completed', responseText: 'B' });
+  select(chatA, '论文改名');
+  const a = hub.getCapsuleSnapshot({ conversationId: chatA });
+  assert.equal(a.stepcodeAccess.enabled, true);
+  assert.equal(a.effectiveDefaults.sandbox, 'read-only');
+  assert.equal(a.effectiveDefaults.reasoningEffort, 'max');
+  assert.equal(a.conversationStates[chatA].capsuleHidden, true);
+  assert.deepEqual(hub.getHistory({ conversationId: chatA }).items.map(j => j.jobId), ['job-a']);
+  assert.deepEqual(hub.getHistory({ conversationId: chatB }).items.map(j => j.jobId), ['job-b']);
+  const all = hub.getHistory({ conversationId: chatA, historyScope: 'all' });
+  assert.deepEqual(all.groups.map(g => g.conversationTitle), ['论文改名', '代码']);
+  hub.store.clearHistory({ conversationId: chatB });
+  assert.equal(hub.getHistory({ conversationId: chatA }).totalCount, 1);
+  assert.equal(hub.getHistory({ conversationId: chatB }).totalCount, 0);
 });
