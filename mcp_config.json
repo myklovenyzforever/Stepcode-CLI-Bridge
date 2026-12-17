@@ -6,8 +6,7 @@
         "${PLUGIN_ROOT}/mcp/server.mjs"
       ],
       "env": {
-        "AGY_STEPCODE_PLUGIN_ROOT": "${PLUGIN_ROOT}",
-        "AGY_STEPCODE_PLUGIN_DATA": "${PLUGIN_DATA}"
+        "STEPCODE_BRIDGE_HOST": "antigravity"
       }
     }
   }

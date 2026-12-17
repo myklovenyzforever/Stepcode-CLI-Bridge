@@ -1,7 +1,7 @@
 {
-  "name": "agy-stepcode-cli-bridge",
-  "version": "2.2.3",
-  "description": "Antigravity to StepCode CLI bridge with Gemini smart model and reasoning-effort selection, reasoning caps, topbar floating capsule, native Right Sidecar panel, per-conversation ON/OFF hard gate, live model & thinking level switcher, custom API/URL & live cost quota viewer, large-file slice reader, and unlimited async job control.",
+  "name": "stepcode-cli-bridge",
+  "version": "3.0.0",
+  "description": "Connect Codex and other agents to the local StepCode CLI through stdio MCP. Run tasks, inspect file slices, monitor jobs, and resume threads.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -13,11 +13,12 @@
     "url": "https://github.com/myklovenyzforever/agy-stepcode-cli-bridge/issues"
   },
   "keywords": [
-    "antigravity",
     "stepcode",
     "stepfun",
+    "codex",
     "mcp",
-    "sidecar"
+    "agent",
+    "antigravity"
   ],
   "os": [
     "win32",
@@ -30,6 +31,27 @@
   "scripts": {
     "test": "node --test tests/bridge.test.mjs",
     "install-plugin": "node scripts/install.mjs install",
-    "doctor": "node scripts/install.mjs doctor"
-  }
+    "doctor": "node scripts/install.mjs doctor",
+    "install-codex": "node scripts/install.mjs install codex",
+    "start": "node mcp/server.mjs"
+  },
+  "bin": {
+    "stepcode-cli-bridge": "mcp/server.mjs"
+  },
+  "files": [
+    "assets",
+    "lib",
+    "mcp",
+    "rules/AGENTS.md",
+    "scripts",
+    "sidecars",
+    "skills",
+    "bridge-daemon.mjs",
+    "plugin.json",
+    "mcp.json",
+    "mcp_config.json",
+    "CHANGELOG.md",
+    "tests/*.mjs",
+    "tests/helpers"
+  ]
 }

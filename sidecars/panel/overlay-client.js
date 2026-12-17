@@ -124,7 +124,7 @@
       const sidebar = sash?.parentElement;
       const sidebarLeft = sash?.getBoundingClientRect().right ?? document.querySelector(overviewSelector)?.getBoundingClientRect().right;
       return Array.from(document.querySelectorAll('button, [role="tab"], [role="button"]')).find((tab) => {
-        if (tab.title !== 'StepCode Bridge' && tab.getAttribute('aria-label') !== 'StepCode Bridge' && tab.textContent.trim() !== 'StepCode Bridge') return false;
+        if (tab.title !== 'Stepcode-CLI-Bridge' && tab.getAttribute('aria-label') !== 'Stepcode-CLI-Bridge' && tab.textContent.trim() !== 'Stepcode-CLI-Bridge') return false;
         if (tab.closest(overviewSelector)) return false;
         const rect = tab.getBoundingClientRect();
         return rect.top >= 25 && rect.top <= 80 && isVisible(tab, rect) &&
@@ -133,7 +133,7 @@
     };
 
     const findBridgeMenuItem = () => Array.from(document.querySelectorAll('[role="menu"] [role="menuitem"][data-testid="plugins-submenu-item"]'))
-      .find((item) => item.textContent.trim() === 'StepCode Bridge' && isVisible(item));
+      .find((item) => item.textContent.trim() === 'Stepcode-CLI-Bridge' && isVisible(item));
 
     const waitFor = async (check) => {
       for (let attempt = 0; attempt < 9 && !disposed; attempt++) {
@@ -287,7 +287,7 @@
   shadow.innerHTML = `<style>${CSS}</style><div id="root">
     <div class="pill-wrap" id="cap-wrap">
       <button id="cap-switch" class="pill-switch" type="button" role="switch" aria-checked="false"><span class="dot" aria-hidden="true"></span><span id="cap-switch-text"></span></button>
-      <button id="cap-btn" type="button" aria-label="打开 StepCode Bridge 侧栏"><span class="brand-icon" aria-hidden="true">${cfg.brandSvg || ''}</span><span id="cap-model"></span><span id="cap-effort" class="effort-chip"></span><span id="cap-hint" class="cap-hint" hidden></span><span id="cap-run-sep" class="sep" aria-hidden="true" hidden>·</span><span id="cap-clock" hidden></span><span id="cap-speed" hidden></span></button>
+      <button id="cap-btn" type="button" aria-label="打开 Stepcode-CLI-Bridge 侧栏"><span class="brand-icon" aria-hidden="true">${cfg.brandSvg || ''}</span><span id="cap-model"></span><span id="cap-effort" class="effort-chip"></span><span id="cap-hint" class="cap-hint" hidden></span><span id="cap-run-sep" class="sep" aria-hidden="true" hidden>·</span><span id="cap-clock" hidden></span><span id="cap-speed" hidden></span></button>
       <button id="cap-refresh" class="pill-quota" type="button" aria-label="刷新额度"><span id="cap-quota"></span><svg class="refresh-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 3.2v2.9h-2.9"/></svg></button>
     </div></div>`;
   if (!cfg.brandSvg) {
@@ -599,7 +599,7 @@
     el('cap-speed').hidden = !active;
     if (active) text('cap-speed', formatSpeed(job));
     const button = el('cap-btn');
-    button.title = [cid ? '打开右侧 StepCode Bridge 面板' : '发送首条消息后可打开右侧 StepCode Bridge 面板',
+    button.title = [cid ? '打开右侧 Stepcode-CLI-Bridge 面板' : '发送首条消息后可打开右侧 Stepcode-CLI-Bridge 面板',
       '模型：' + (autoModel ? '按需分配' : rawModel),
       '思考档位：' + effortText,
       active && ('状态：' + phase + ' · ' + formatSpeed(job)),
@@ -695,7 +695,7 @@
       delete window[GLOBAL_KEY];
     }
   }
-  const self = { instanceId, ownerId, version:cfg.version || '2.2.3', isOpen:() => false,
+  const self = { instanceId, ownerId, version:cfg.version || '3.0.0', isOpen:() => false,
     hide:() => visibility({ ...scope(), scope:cid ? 'conversation' : 'draft', visible:false }),
     getState:() => state, updateState, deliverRpcResponses, dispose, destroy:dispose };
   window[GLOBAL_KEY] = self;

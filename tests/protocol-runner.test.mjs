@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { diagnoseOwner, isCompatibleHubVersion, sameOwner } from '../mcp/hub-client.mjs';
 import { panelRoutes } from './helpers/panel.mjs';
@@ -27,8 +27,8 @@ test('独立路径、两级 CLI 回退和超大 UTF-16LE 文件的准确行号',
   writeFileSync(script, '');
   assert.deepEqual(resolveStepCodeLaunchSpec({ ...env, STEPCODE_BIN: script }, ['--mode','rpc']),
     { command: process.execPath, resolvedPath: script, args: [script,'--mode','rpc'] });
-  assert.equal(resolveBridgeDataDir({ ANTIGRAVITY_GEMINI_DIR: root }), join(root, 'antigravity', 'sidecar_data', 'agy-stepcode-bridge'));
-  assert.equal(resolveBridgeDataDir({ AGY_STEPCODE_DATA_DIR: root }), root);
+  assert.equal(resolveBridgeDataDir({ STEPCODE_BRIDGE_HOST: 'antigravity', ANTIGRAVITY_GEMINI_DIR: root }), join(root, 'antigravity', 'sidecar_data', 'agy-stepcode-bridge'));
+  assert.equal(resolveBridgeDataDir({ STEPCODE_BRIDGE_HOST: 'antigravity', AGY_STEPCODE_DATA_DIR: root }), root);
   const file = join(root, 'large.txt');
   // The code unit U+010A contains an LF byte without being a line separator.
   writeFileSync(file, '\uFEFF' + '\u010a'.repeat(8_500_000) + '\r\n末行🙂\n', 'utf16le');
@@ -306,7 +306,7 @@ test('stdio MCP, Sidecar and authenticated daemon agree on v2, compact dispatch,
   git(f.work, 'init', '-q');
   const peer = attach();
   const version = (await peer.rpc('initialize', {})).serverInfo.version;
-  assert.equal(version, '2.2.3');
+  assert.equal(version, '3.0.0');
   assert.equal(isCompatibleHubVersion('2.0.1'), true);
   assert.equal(isCompatibleHubVersion('2.2.0'), true);
   assert.equal(isCompatibleHubVersion('2.9.9', 2), true);
@@ -376,3 +376,91 @@ test('stdio MCP, Sidecar and authenticated daemon agree on v2, compact dispatch,
   assert.ok(Date.now() < finalDrain.drainDeadline);
 });
 
+
+test('Portable manifest, absolute MCP config and executable agree on identity and launch path', () => {
+  const manifest = json(join(PLUGIN_ROOT, 'plugin.json'));
+  const pkg = json(join(PLUGIN_ROOT, 'package.json'));
+  const server = json(join(PLUGIN_ROOT, 'mcp.json')).mcpServers.stepcode;
+  assert.equal(manifest.name, 'stepcode-cli-bridge');
+  assert.equal(manifest.extensions['com.openai'].interface.displayName, 'Stepcode-CLI-Bridge');
+  assert.equal(manifest.name, pkg.name);
+  assert.equal(server.type, 'stdio');
+  assert.deepEqual(server.args, ['${PLUGIN_ROOT}/' + pkg.bin[manifest.name]]);
+  const config = JSON.parse(execFileSync(process.execPath, [join(PLUGIN_ROOT, 'scripts/install.mjs'), 'config'],
+    { windowsHide: true, encoding: 'utf8' }));
+  assert.deepEqual(config.mcpServers.stepcode, { command: process.execPath, args: [join(PLUGIN_ROOT, 'mcp/server.mjs')] });
+  assert.equal(resolveBridgeDataDir({}, PLUGIN_ROOT), join(PLUGIN_ROOT, '.stepcode-cli-bridge'));
+  assert.equal(resolveBridgeDataDir({ STEPCODE_BRIDGE_DATA_DIR: PLUGIN_ROOT, AGY_STEPCODE_DATA_DIR: 'old' }), PLUGIN_ROOT);
+  assert.equal(json(join(PLUGIN_ROOT, 'mcp_config.json')).mcpServers.stepcode.env.STEPCODE_BRIDGE_HOST, 'antigravity');
+});
+
+test('Portable MCP isolates callers, resolves each cwd, and honors per-chat policy without a sidecar', { timeout: 30000 }, async t => {
+  const f = fixture(), peers = [], paths = getBridgePaths(f.data);
+  for (const key of Object.keys(f.env)) if (/^(AGY_|ANTIGRAVITY_|STEPCODE_BRIDGE_)/.test(key)) delete f.env[key];
+  f.env.STEPCODE_BRIDGE_DATA_DIR = f.data;
+  const other = join(f.root, 'second');
+  mkdirSync(other);
+  const attach = (work, extra = {}) => {
+    const peer = mcpPeer({ work, env: { ...f.env, ...extra } });
+    peers.push(peer);
+    return peer;
+  };
+  t.after(async () => {
+    try {
+      await Promise.all(peers.map(p => p.close()));
+      await until(() => !existsSync(paths.lockFile), 'portable daemon shutdown', 9000);
+    } finally { removeTemp(f.root); }
+  });
+  const a = attach(f.work);
+  const init = await a.rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'test', version: '1' } });
+  assert.equal(init.serverInfo.name, 'stepcode-cli-bridge');
+  assert.equal(init.serverInfo.version, json(join(PLUGIN_ROOT, 'plugin.json')).version);
+  assert.equal(init.protocolVersion, '2025-06-18');
+  const tools = (await a.rpc('tools/list', {})).tools;
+  assert.equal(tools.length, 6);
+  assert.ok(tools.every(tool => tool.inputSchema.properties.conversationId && !tool.inputSchema.properties.windowId));
+  const first = (await a.ok('stepcode_models', {})).structuredContent;
+  assert.ok(first.conversationId && first.stepcodeAccess.enabled);
+  assert.equal(first.effectiveDefaults.sandbox, 'read-only');
+  const b = attach(other);
+  const second = (await b.ok('stepcode_models', {})).structuredContent;
+  assert.notEqual(first.conversationId, second.conversationId);
+  writeFileSync(join(other, 'test.txt'), 'local 文件');
+  const slice = await b.ok('stepcode_read_slice', { path: 'test.txt' });
+  assert.equal(slice.structuredContent.content, '1: local 文件');
+  assert.deepEqual(JSON.parse(slice.content[0].text), slice.structuredContent);
+  assert.equal((await b.call('stepcode_run', { prompt: 'unsafe', sandbox: 'full-access', confirmFullAccess: true }))
+    .structuredContent.errorCode, 'SANDBOX_PERMISSION_DENIED');
+  const job = (await b.ok('stepcode_run', { prompt: 'test', sessionKey: 'sample', reasoningEffort: 'low', waitSec: 0 })).structuredContent;
+  assert.equal(job.cwd, other);
+  assert.equal(job.conversationId, second.conversationId);
+  assert.equal(job.reasoningEffort, 'low');
+  assert.equal(job.sandbox, 'read-only');
+  const request = { jobId: job.jobId, waitSec: 5, includeFullOutput: true };
+  assert.equal((await a.call('stepcode_wait', request)).structuredContent.errorCode, 'CONVERSATION_MISMATCH');
+  const result = await b.ok('stepcode_wait', request);
+  assert.equal(result.structuredContent.status, 'completed');
+  assert.ok(JSON.parse(result.content[0].text).response.includes('test'));
+  const ui = (await b.ok('stepcode_ui', {})).structuredContent;
+  assert.equal(ui.conversationId, second.conversationId);
+  assert.equal(ui.sidecarLink, undefined);
+  const again = attach(other, { STEPCODE_BRIDGE_CONVERSATION_ID: second.conversationId });
+  assert.equal((await again.ok('stepcode_sessions', { action: 'list' })).structuredContent.threads[0].threadId,
+    result.structuredContent.threadId);
+  assert.equal((await a.ok('stepcode_sessions', { action: 'list' })).structuredContent.threads.length, 0);
+
+  const invoke = (args, input = '') => JSON.parse(execFileSync(process.execPath,
+    [join(PLUGIN_ROOT, args[0]), ...args.slice(1)], { cwd: other, env: f.env, input, windowsHide: true, encoding: 'utf8', timeout: 8000 }));
+  const set = level => invoke(['scripts/install.mjs', 'access', second.conversationId, level]);
+  assert.equal(set('off').enabled, false);
+  assert.equal((await b.call('stepcode_read_slice', { path: 'test.txt' })).structuredContent.errorCode, 'STEPCODE_DISABLED');
+  assert.equal((await b.ok('stepcode_models', {})).structuredContent.stepcodeAccess.enabled, false);
+  assert.equal((await a.ok('stepcode_models', {})).structuredContent.stepcodeAccess.enabled, true);
+  assert.equal(set('full-access').sandbox, 'full-access');
+  const review = (await b.ok('stepcode_run', { prompt: 'readonly', mode: 'review', waitSec: 5 })).structuredContent;
+  assert.equal(review.sandbox, 'read-only');
+  assert.equal(set('read-only').sandbox, 'read-only');
+  const command = invoke(['mcp/server.mjs', '--call', 'stepcode_sessions'],
+    JSON.stringify({ conversationId: second.conversationId, action: 'list' }));
+  assert.ok(command.threads.some(thread => thread.threadId === result.structuredContent.threadId));
+});

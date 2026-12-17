@@ -8,10 +8,11 @@ import { processBirth, sameOwner } from './mcp/hub-client.mjs';
 import { closeSync, existsSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { CdpCapsuleInjector } from './lib/cdp-injector.mjs';
 import { HttpBridgeServer } from './lib/http-bridge.mjs';
 import { StepCodeBridgeHub } from './lib/hub-service.mjs';
 import {
+  BRIDGE_INFO,
+  isAntigravity,
   ensureDirSync,
   getBridgePaths,
   isProcessAlive,
@@ -26,7 +27,7 @@ ensureDirSync(paths.dataDir);
 ensureDirSync(paths.clientsDir);
 
 const identity = { pid: process.pid, instanceId: randomUUID(), bootGen: Date.now(), processBirth: await processBirth(process.pid) };
-const graceOverride = Number(process.env.AGY_STEPCODE_DRAIN_GRACE_MS ?? 45000);
+const graceOverride = Number(process.env.STEPCODE_BRIDGE_DRAIN_GRACE_MS ?? process.env.AGY_STEPCODE_DRAIN_GRACE_MS ?? 45000);
 const graceMs = Number.isFinite(graceOverride) ? Math.max(0, graceOverride) : 45000;
 
 async function ownerGone(owner) {
@@ -79,7 +80,7 @@ async function acquireLeaderLock() {
         // Another live daemon owns hub.lock (maybe still warming up httpBridge); wait briefly or exit cleanly
         const lease = readJsonSafeSync(paths.leaseFile, null);
         if (sameOwner(lease, existing) && lease?.port && lease?.token) {
-          console.error(`[agy-stepcode-bridge] Control Hub already running (pid=${existing.pid}, port=${lease.port}).`);
+          console.error(`[stepcode-cli-bridge] Control Hub already running (pid=${existing.pid}, port=${lease.port}).`);
           return false;
         }
         await delay(150);
@@ -110,7 +111,7 @@ if (!(await acquireLeaderLock())) {
   process.exit(0);
 }
 
-const hub = new StepCodeBridgeHub({ dataDir: DATA_DIR, ...identity });
+const hub = new StepCodeBridgeHub({ dataDir: DATA_DIR, portable: !isAntigravity(), ...identity });
 let sawClientRegistration = readdirSync(paths.clientsDir).some((name) =>
   name.endsWith('.json') && isProcessAlive(readJsonSafeSync(join(paths.clientsDir, name))?.pid));
 const bootTime = Date.now();
@@ -131,15 +132,12 @@ const httpBridge = new HttpBridgeServer({
   },
 });
 
-cdpInjector = new CdpCapsuleInjector({ hub, httpBridge });
-hub.getCdpStatus = () => cdpInjector.getStatus();
-
 let shuttingDown = false;
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
   try {
-    await cdpInjector.dispose();
+    await cdpInjector?.dispose();
   } catch {
     // ignore
   }
@@ -160,7 +158,7 @@ process.on('SIGTERM', () => void shutdown(0));
 
 await httpBridge.start();
 function publishLease() { writeJsonAtomicSync(paths.leaseFile, {
-  ...identity, version: '2.2.3', draining: hub.draining, activeJobs: hub.runner.jobs.size, drainDeadline: hub.drainDeadline,
+  ...identity, version: BRIDGE_INFO.version, draining: hub.draining, activeJobs: hub.runner.jobs.size, drainDeadline: hub.drainDeadline,
   port: httpBridge.port,
   token: httpBridge.token,
   url: httpBridge.baseUrl,
@@ -173,7 +171,10 @@ publishLease();
 const tmpRoot = resolve(tmpdir()).toLowerCase();
 const isTempDataDir = paths.dataDir.toLowerCase().startsWith(tmpRoot + sep) || paths.dataDir.toLowerCase() === tmpRoot;
 const disableCdp = process.env.AGY_STEPCODE_DISABLE_CDP === '1' || isTempDataDir;
-if (!disableCdp) {
+if (isAntigravity() && !disableCdp) {
+  const { CdpCapsuleInjector } = await import('./lib/cdp-injector.mjs');
+  cdpInjector = new CdpCapsuleInjector({ hub, httpBridge });
+  hub.getCdpStatus = () => cdpInjector.getStatus();
   cdpInjector.start();
 }
 
@@ -220,4 +221,4 @@ const clientWatchTimer = setInterval(() => {
 }, Math.max(50, Math.min(1000, Math.floor(graceMs / 4) || 50)));
 clientWatchTimer.unref?.();
 
-console.error(`[agy-stepcode-bridge] Hub listening at ${httpBridge.baseUrl}`);
+console.error(`[stepcode-cli-bridge] Hub listening at ${httpBridge.baseUrl}`);

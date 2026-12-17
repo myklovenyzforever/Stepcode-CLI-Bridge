@@ -150,7 +150,7 @@ export class HubClient {
         windowsHide: true,
         env: {
           ...process.env,
-          AGY_STEPCODE_DATA_DIR: this.dataDir,
+          STEPCODE_BRIDGE_DATA_DIR: this.dataDir,
         },
       });
       child.unref();
@@ -164,7 +164,7 @@ export class HubClient {
     }
     const reason = this.ownerDiagnosis?.reason || 'lease_missing';
     const message = reason === 'ping_version_mismatch'
-      ? 'Control Hub 协议版本不兼容（ping_version_mismatch），请在 Antigravity 插件管理中重载 agy-stepcode-bridge。'
+      ? 'Control Hub 协议版本不兼容（ping_version_mismatch），请重启使用 Stepcode-CLI-Bridge 的客户端。'
       : 'Control Hub 无法确认所有者（' + reason + '）。';
     throw Object.assign(new Error(message), { errorCode: 'HUB_OWNER_UNAVAILABLE', details: { reason }, statusCode: 503 });
   }

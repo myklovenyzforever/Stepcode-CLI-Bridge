@@ -1,16 +1,19 @@
-/**
- * @fileoverview Stdio MCP server exposing AGY-StepCode-Bridge tools over the shared Control Hub.
- */
-
-import { REASONING_EFFORTS, SANDBOX_MODES } from '../lib/paths.mjs';
+#!/usr/bin/env node
+/** Stepcode-CLI-Bridge. Standard newline-delimited MCP or a single JSON call. */
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { BRIDGE_INFO, isAntigravity, REASONING_EFFORTS, SANDBOX_MODES } from '../lib/paths.mjs';
 import { HubClient } from './hub-client.mjs';
 
-const SERVER_INFO = {
-  name: 'agy-stepcode-bridge',
-  version: '2.2.3',
+const sidecar = isAntigravity();
+const defaultConversation = process.env.STEPCODE_BRIDGE_CONVERSATION_ID?.trim()
+  || process.env.CODEX_THREAD_ID?.trim() || 'mcp-' + randomUUID();
+const origin = {
+  conversationId: { type: 'string', description: sidecar ? 'Current host conversation ID.'
+    : 'Stable ID for this chat. Omit for a connection-local ID. Reuse the returned ID after reconnecting.' },
+  cwd: { type: 'string', description: 'Absolute workspace directory. Pass the project path when the host launches MCP elsewhere.' },
+  ...(sidecar ? { windowId: { type: 'string' }, draftId: { type: 'string' } } : {}),
 };
-
-const origin = { windowId: { type: 'string' }, draftId: { type: 'string' }, cwd: { type: 'string' } };
 const detail = { includeFullOutput: { type: 'boolean' }, includeDiff: { type: 'boolean' } };
 
 const TOOLS = [
@@ -21,14 +24,10 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        ...origin, compact: { type: 'boolean' }, pendingToken: { type: 'string' },
+        ...origin, compact: { type: 'boolean' }, ...(sidecar ? { pendingToken: { type: 'string' } } : {}),
         forceRefresh: {
           type: 'boolean',
           description: 'Set true to refresh the local catalog and fetch current provider cost/quota.',
-        },
-        conversationId: {
-          type: 'string',
-          description: 'Optional current Antigravity Conversation ID to check its exact StepCode switch state.',
         },
       },
       additionalProperties: false,
@@ -37,7 +36,7 @@ const TOOLS = [
   {
     name: 'stepcode_run',
     description:
-      'Run a task with local StepCode CLI via step --mode rpc. Enforces the per-conversation StepCode ON/OFF switch (blocked if OFF). Respects the user-selected model, reasoning effort, and sandbox from the Floating Capsule / Right Sidecar Panel unless explicitly overridden. Waits up to waitSec (max 120s) and returns a jobId if the task continues in the background.',
+      'Run a local StepCode CLI task. Use ask or review for read-only work. Check stepcode_models for permissions. Supply the project cwd. If still running, continue with stepcode_wait using the returned conversationId and jobId.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -46,14 +45,6 @@ const TOOLS = [
           type: 'string',
           minLength: 1,
           description: 'Clear task prompt for StepCode. Do NOT paste huge file contents inline; use the files array instead.',
-        },
-        cwd: {
-          type: 'string',
-          description: 'Absolute working directory path (strongly recommended).',
-        },
-        conversationId: {
-          type: 'string',
-          description: 'Optional current Antigravity Conversation ID used to check the per-conversation StepCode ON/OFF switch.',
         },
         mode: {
           type: 'string',
@@ -82,16 +73,16 @@ const TOOLS = [
         },
         threadId: { type: 'string', description: 'Existing StepCode threadId to continue a conversation.' },
         sessionKey: { type: 'string', description: 'Logical session key mapped to a persistent StepCode thread.' },
-        model: { type: 'string', description: 'Optional model ID. Omit to follow the Floating Capsule / Workbench selection. When effectiveDefaults.agentAutoModel is true, Gemini may pass a task-matched model without forceModel; otherwise UI-locked models remain fixed.' },
+        model: { type: 'string', description: 'Optional model ID. Omit for the configured default. Locked selections require an explicit user override.' },
         reasoningEffort: {
           type: 'string',
           enum: [...REASONING_EFFORTS],
-          description: 'Optional reasoning effort. Omit to follow the Floating Capsule / Workbench selection. When effectiveDefaults.agentAutoReasoningEffort is true, Gemini may pass a task-matched effort without forceModel, subject to effectiveDefaults.maxAutoReasoningEffort.',
+          description: 'Optional reasoning level. Automatic selections follow effectiveDefaults.maxAutoReasoningEffort.',
         },
         sandbox: {
           type: 'string',
           enum: [...SANDBOX_MODES, 'danger-full-access'],
-          description: 'Optional sandbox policy. Omit to follow the Floating Capsule / Workbench selection.',
+          description: 'Optional sandbox policy. Omit to follow the configured defaults.',
         },
         forceModel: {
           type: 'boolean',
@@ -101,7 +92,7 @@ const TOOLS = [
           type: 'integer',
           minimum: 0,
           maximum: 120,
-          description: 'Foreground wait in seconds (0 to poll, default 90, maximum 120). Longer tasks return status=running with jobId.',
+          description: 'Foreground wait in seconds (0 to poll, maximum 120). Longer tasks return status=running with jobId.',
         },
       },
       required: ['prompt'],
@@ -115,14 +106,13 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        conversationId: { type: 'string' },
         ...origin, ...detail, requestId: { type: 'string', maxLength: 128 },
         jobId: { type: 'string', minLength: 1 },
         waitSec: {
           type: 'integer',
           minimum: 0,
           maximum: 120,
-          default: 90,
+          default: sidecar ? 90 : 20,
           description: 'Seconds to wait before returning running status again. Use 0 to poll.',
         },
         steer: {
@@ -144,7 +134,6 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        conversationId: { type: 'string' },
         ...origin, previewLimit: { type: 'integer', minimum: 1, maximum: 100 },
         action: {
           type: 'string',
@@ -153,7 +142,6 @@ const TOOLS = [
         },
         threadId: { type: 'string' },
         sessionKey: { type: 'string' },
-        cwd: { type: 'string' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -162,11 +150,10 @@ const TOOLS = [
   {
     name: 'stepcode_read_slice',
     description:
-      'Safely read any local text file by line range (UTF-8 / UTF-16LE / BOM aware) with bounded output and continuation line numbers.',
+      'Read a permitted local text file by line range (UTF-8 / UTF-16LE / BOM aware) with bounded output and continuation line numbers.',
     inputSchema: {
       type: 'object',
       properties: {
-        conversationId: { type: 'string' },
         ...origin, threadId: { type: 'string' }, maxBytes: { type: 'integer', minimum: 0, maximum: 49152 },
         path: { type: 'string', minLength: 1 },
         startLine: { type: 'integer', minimum: 1, default: 1 },
@@ -179,15 +166,11 @@ const TOOLS = [
   {
     name: 'stepcode_ui',
     description:
-      'Get the panel link, current conversation access and active job summaries.',
+      'Get current conversation permissions, defaults and active jobs. Includes a panel link on supported hosts.',
     inputSchema: {
       type: 'object',
       properties: {
         ...origin,
-        conversationId: {
-          type: 'string',
-          description: 'Optional current Antigravity Conversation ID to inspect its switch state.',
-        },
       },
       additionalProperties: false,
     },
@@ -196,16 +179,15 @@ const TOOLS = [
 
 const hubClient = new HubClient({ role: 'mcp' });
 
-// Start Control Hub promptly so the Floating Capsule appears even before the first tool call.
-void hubClient.ensureHub().catch(() => {});
-
 function writeResponse(payload) {
   process.stdout.write(JSON.stringify(payload).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029') + '\n');
 }
 
 function toolOk(data) {
   let text;
-  if (data.jobId && data.status !== 'running') text = [data.header, data.replyPreview, data.diffStat, data.error].filter(Boolean).join('\n');
+  // Some hosts only expose text content, including for explicit full output and thread reads.
+  if (!sidecar) text = JSON.stringify(data);
+  else if (data.jobId && data.status !== 'running') text = [data.header, data.replyPreview, data.diffStat, data.error].filter(Boolean).join('\n');
   else if (data.models || data.messages || data.content) text = data.models ? 'Models: ' + data.models.length :
     data.messages ? 'Thread messages: ' + data.messages.length : data.content;
   else text = JSON.stringify(data);
@@ -224,6 +206,18 @@ function toolErr(err) {
 }
 
 async function handleToolCall(name, args = {}) {
+  if (sidecar) return dispatch(name, args);
+  // A shared daemon inherits the FIRST client's cwd. Always resolve paths in the caller.
+  const conversationId = args.conversationId?.trim() || defaultConversation;
+  const params = { ...(name === 'stepcode_wait' ? { waitSec: 20 } : {}), ...args, conversationId };
+  if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
+    params.cwd = resolve(args.cwd || '.');
+  }
+  const data = await dispatch(name, params);
+  return { conversationId, ...data };
+}
+
+async function dispatch(name, args) {
   switch (name) {
     case 'stepcode_models': {
       const qs = new URLSearchParams();
@@ -254,7 +248,7 @@ async function handleToolCall(name, args = {}) {
       const allActiveJobs = Array.isArray(state.activeJobs) ? state.activeJobs : [];
       const activeJobs = cid ? allActiveJobs.filter((job) => job.conversationId === cid) : allActiveJobs;
       return {
-        sidecarLink: 'sidecar://agy-stepcode-bridge/panel/',
+        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : {}),
         hubPid: lease.pid,
         stepcodeAccess: state.stepcodeAccess,
         settings: state.settings,
@@ -265,7 +259,7 @@ async function handleToolCall(name, args = {}) {
       };
     }
     default:
-      throw new Error('Unknown StepCode Bridge tool');
+      throw new Error('Unknown Stepcode-CLI-Bridge tool');
   }
 }
 
@@ -287,7 +281,7 @@ async function handleJsonRpc(msg) {
           result: {
             protocolVersion,
             capabilities: { tools: { listChanged: false } },
-            serverInfo: SERVER_INFO,
+            serverInfo: BRIDGE_INFO,
           },
         });
       }
@@ -338,30 +332,48 @@ async function handleJsonRpc(msg) {
   }
 }
 
-let stdinBuf = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  stdinBuf += chunk;
-  const lines = stdinBuf.split(/\r?\n/);
-  stdinBuf = lines.pop() ?? '';
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
+function serve() {
+  const pending = new Set();
+  let tail = '';
+  process.stdin.setEncoding('utf8');
+  function accept(raw) {
+    if (!raw.trim()) return;
     try {
-      const msg = JSON.parse(line);
-      void handleJsonRpc(msg);
+      const task = handleJsonRpc(JSON.parse(raw));
+      pending.add(task);
+      void task.finally(() => pending.delete(task));
     } catch {
       writeResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } });
     }
   }
-});
-
-function cleanupAndExit() {
-  hubClient.unregisterClient();
-  process.exit(0);
+  process.stdin.on('data', (chunk) => {
+    const lines = (tail + chunk).split('\n');
+    tail = lines.pop();
+    for (const line of lines) accept(line);
+  });
+  process.stdin.on('end', async () => {
+    accept(tail);
+    await Promise.allSettled(pending);
+    hubClient.unregisterClient();
+  });
 }
 
-process.stdin.on('end', cleanupAndExit);
-process.stdin.on('close', cleanupAndExit);
-process.on('SIGINT', cleanupAndExit);
-process.on('SIGTERM', cleanupAndExit);
+process.on('exit', () => hubClient.unregisterClient());
+process.on('SIGINT', () => process.exit(130));
+process.on('SIGTERM', () => process.exit(143));
+
+if (process.argv[2] === '--call') {
+  try {
+    let input = '';
+    process.stdin.setEncoding('utf8');
+    for await (const chunk of process.stdin) input += chunk;
+    writeResponse(await handleToolCall(process.argv[3], JSON.parse(input.trim() || '{}')));
+  } catch (err) {
+    writeResponse(toolErr(err).structuredContent);
+    process.exitCode = 1;
+  }
+} else {
+  // Only the optional desktop adapter needs to mount a capsule at startup.
+  if (sidecar) void hubClient.ensureHub().catch(() => {});
+  serve();
+}

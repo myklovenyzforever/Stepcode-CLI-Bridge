@@ -52,7 +52,7 @@ export function fixture() {
   Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
     XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, TEMP: root, TMP: root, TMPDIR: root,
     STEPCODE_HOME: home, STEPCODE_BIN: join(testsDir, 'mock-step.mjs'), STEP_TEST_HOME: home,
-    ANTIGRAVITY_GEMINI_DIR: home, AGY_STEPCODE_DATA_DIR: data, AGY_STEPCODE_DISABLE_CDP: '1' });
+    STEPCODE_BRIDGE_HOST: 'antigravity', ANTIGRAVITY_GEMINI_DIR: home, AGY_STEPCODE_DATA_DIR: data, AGY_STEPCODE_DISABLE_CDP: '1' });
   writeFileSync(join(home, 'ready'), '');
   writeFileSync(join(home, 'config.toml'), 'defaultProvider = "stepfun"\ndefaultModel = "step-5"\ndefaultThinkingLevel = "max"\n');
   write(join(home, 'models.json'), { providers: {

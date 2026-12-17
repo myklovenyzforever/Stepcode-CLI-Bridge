@@ -1,6 +1,13 @@
 # Changelog
 
-All notable changes to **AGY-Stepcode-CLI-Bridge** are documented in this file.
+All notable changes to **Stepcode-CLI-Bridge** are documented in this file.
+
+## [3.0.0] - 2026-12-17
+
+- 更名为 Stepcode-CLI-Bridge，增加 Agent Plugins 清单、Codex 本地插件安装、通用 stdio MCP 配置和单次 JSON 命令。
+- 通用模式独立保存会话和任务，以只读权限启动。支持没有窗口标识的客户端、跨连接续接和本地对话授权管理。
+- Antigravity 适配改用 `install agy`，保留原插件 ID、侧栏、胶囊及原有授权。其他宿主不加载 CDP 注入器。
+- 扩充测试，覆盖无宿主调用、多客户端工作目录、权限隔离与仅消费文本的客户端。
 
 ## [2.2.3] - 2026-12-13
 

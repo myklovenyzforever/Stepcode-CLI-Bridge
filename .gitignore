@@ -10,3 +10,5 @@ coverage/
 .idea/
 .playwright-mcp/
 rules/*.local.md
+.stepcode-local/
+tests/.bridge-test-*/

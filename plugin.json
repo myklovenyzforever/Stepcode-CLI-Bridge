@@ -1,15 +1,33 @@
 {
-  "name": "agy-stepcode-bridge",
-  "displayName": "AGY-StepCode-Bridge",
-  "version": "2.2.3",
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "stepcode-cli-bridge",
+  "version": "3.0.0",
+  "description": "Connect Codex and other agents to the local StepCode CLI through stdio MCP. Run tasks, inspect file slices, monitor jobs, and resume threads.",
   "license": "MIT",
   "repository": "https://github.com/myklovenyzforever/agy-stepcode-cli-bridge",
-  "description": "Antigravity to StepCode CLI bridge with Gemini smart model and reasoning-effort selection, reasoning caps, topbar floating capsule, native Right Sidecar panel, per-conversation ON/OFF hard gate, live model & thinking level switcher, custom API/URL & live cost quota viewer, large-file slice reader, and unlimited async job control.",
-  "logo": "assets/logo.svg",
-  "suggestedPrompts": [
-    "用 Step 5 max 审查当前工作区的代码",
-    "开启模型与思考档位按需分配，并按任务难度自动封顶",
-    "打开 StepCode Bridge 右侧面板查看任务进度",
-    "查看 Step 5 模型、思考档位与剩余额度"
-  ]
+  "keywords": [
+    "stepcode",
+    "stepfun",
+    "codex",
+    "mcp",
+    "agent",
+    "antigravity"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Stepcode-CLI-Bridge",
+        "shortDescription": "在 Codex 中调用本机 StepCode CLI",
+        "longDescription": "通过 MCP 让 StepCode 进行只读问答、代码审查和授权后的编码。支持跟进后台任务、续接线程和按行读取文件。",
+        "category": "Developer Tools",
+        "brandColor": "#2563EB",
+        "logo": "./assets/logo.svg",
+        "defaultPrompt": [
+          "请用 StepCode 只读审查当前项目的改动。",
+          "查看 StepCode 的模型和当前权限。",
+          "检查 StepCode 后台任务的进度。"
+        ]
+      }
+    }
+  }
 }
