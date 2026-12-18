@@ -34,7 +34,7 @@ class LocalResponse extends Response {
 
 // Only the app's isolated Electron session serves this origin. No additional listening socket.
 // The bearer token stays in HubClient in the main process. Reuse the Sidecar's exact route allowlist.
-export function desktopProtocol(hubClient, { codex = false } = {}) {
+export function desktopProtocol(hubClient) {
   const pages = new Map(), routes = new Map();
   registerPanelRoutes({
     page: (path, handler) => pages.set(path, handler),
@@ -46,14 +46,9 @@ export function desktopProtocol(hubClient, { codex = false } = {}) {
     </head><body><script src="/desktop.js"></script><script src="/capsule.js"></script></body></html>`, { contentType: html }));
   pages.set('/', () => new LocalResponse(raw('sidecars/panel/web/index.html')
     .replace('<!--AGY_BRIDGE_BOOT-->', '<script src="/desktop.js" defer></script>')
-    .replace('<script src="/app.js"></script>', codex ? '' : '<script defer src="/app.js"></script>'), { contentType: html }));
+    .replace('<script src="/app.js"></script>', '<script defer src="/app.js"></script>'), { contentType: html }));
   pages.set('/desktop.js', () => new LocalResponse(raw('desktop/client.js'), { contentType: js }));
   pages.set('/capsule.js', () => new LocalResponse(raw('sidecars/panel/overlay-client.js'), { contentType: js }));
-  if (codex) {
-    pages.delete('/capsule');
-    pages.delete('/capsule.js');
-    pages.set('/desktop.js', () => new LocalResponse(raw('codex/panel.js'), { contentType: js }));
-  }
   return async request => {
     const url = new URL(request.url);
     if (url.protocol !== 'stepbridge:' || url.host !== 'app') return new Response(null, { status: 403 });

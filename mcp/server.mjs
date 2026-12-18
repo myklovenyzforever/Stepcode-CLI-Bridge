@@ -7,12 +7,11 @@ import { BRIDGE_INFO, isAntigravity, REASONING_EFFORTS, SANDBOX_MODES } from '..
 import { HubClient } from './hub-client.mjs';
 import { desktopStatus, files, focusConversation, launchDesktop } from '../desktop/launcher.mjs';
 
-import { attachCodex, codexEnabled, codexStatus, requestCodexPanel } from '../codex/adapter.mjs';
-
-import { codexCaller } from '../codex/threads.mjs';
+import { nativeEnabled } from '../codex/native.mjs';
+import { codexCaller, codexTarget } from '../codex/threads.mjs';
 
 const sidecar = isAntigravity();
-let detachCodex;
+let codexHost = process.env.STEPCODE_BRIDGE_HOST === 'codex' || Boolean(process.env.CODEX_THREAD_ID);
 let hostName = 'CLI';
 const defaultConversation = process.env.STEPCODE_BRIDGE_CONVERSATION_ID?.trim()
   || process.env.CODEX_THREAD_ID?.trim() || 'mcp-' + randomUUID();
@@ -79,7 +78,7 @@ const TOOLS = [
           items: { type: 'string' },
           description: 'Additional directories outside cwd described to the worker as extra readable roots.',
         },
-        threadId: { type: 'string', description: 'Existing StepCode threadId to continue a conversation.' },
+        threadId: { type: 'string', description: 'Explicitly continue a StepCode thread. For normal Codex tasks omit both threadId and sessionKey to reuse this chat’s thread in the project.' },
         sessionKey: { type: 'string', description: 'Logical session key mapped to a persistent StepCode thread.' },
         model: { type: 'string', description: 'Optional model ID. Omit for the configured default. Locked selections require an explicit user override.' },
         reasoningEffort: {
@@ -174,12 +173,16 @@ const TOOLS = [
   {
     name: 'stepcode_ui',
     description:
-      'Get conversation permissions, defaults, jobs and desktop status. Optionally open the enabled Codex tab or desktop panel.',
+      'Get conversation permissions, defaults, jobs and desktop status. In Codex, open the matching local StepCode desktop thread on request.',
     inputSchema: {
       type: 'object',
       properties: {
         ...origin,
-        ...(sidecar ? {} : { openPanel: { type: 'boolean', description: 'Open the configured Codex sidebar or desktop panel at the user’s request.' } }),
+        ...(sidecar ? {} : {
+          openThread: { type: 'boolean', description: 'Open this Codex chat’s saved thread in StepCode Desktop. Supply the same project cwd.' },
+          sessionKey: { type: 'string', description: 'Optional explicit branch to open instead of the default project thread.' },
+          openPanel: { type: 'boolean', description: 'Legacy alias for openThread on Codex. Other clients open their optional desktop panel.' },
+        }),
       },
       additionalProperties: false,
     },
@@ -217,24 +220,29 @@ function toolErr(err) {
 async function handleToolCall(name, args = {}, meta) {
   if (sidecar) return dispatch(name, args);
   // A shared daemon inherits the FIRST client's cwd. Always resolve paths in the caller.
-  const follow = detachCodex && codexEnabled();
+  const follow = codexHost || Boolean(meta?.['codex/thread-id'] || meta?.['codex/threadId']);
   const conversationId = follow ? codexCaller(meta, args.conversationId) : args.conversationId?.trim() || defaultConversation;
   const params = { ...(name === 'stepcode_wait' ? { waitSec: 20 } : {}), ...args, conversationId };
-  if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
+  delete params.codex;
+  const open = name === 'stepcode_ui' && (args.openThread === true || args.openPanel === true);
+  if (follow && (name === 'stepcode_run' || open)) {
+    Object.assign(params, codexTarget(params));
+  } else if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
     params.cwd = resolve(args.cwd || '.');
   }
-  if (follow) {
-    try {
-      // Background jobs keep their caller. They must not select the foreground UI.
-      if (name === 'stepcode_ui' && args.openPanel === true) requestCodexPanel();
-    } catch (err) { console.error('[codex-ui]', err.message); }
-  } else if (existsSync(files.desktop) && desktopStatus().enabled) {
+  if (!follow && existsSync(files.desktop) && desktopStatus().enabled) {
     try {
       focusConversation(conversationId, hostName, params.cwd || process.cwd());
       launchDesktop(name === 'stepcode_ui' && args.openPanel === true ? 'panel' : 'auto');
     } catch (err) { console.error('[desktop]', err.message); }
   }
   const data = await dispatch(name, params);
+  if (follow && name === 'stepcode_ui') {
+    data.codex = { native: nativeEnabled(hubClient.dataDir), capsule: false, sidebar: false };
+    if (open) data.nativeThread = await hubClient.callApi('/api/thread', { method: 'POST', body: {
+      conversationId, cwd: params.cwd, sessionKey: params.sessionKey, action: 'open', codex: params.codex,
+    } });
+  }
   return { conversationId, ...data };
 }
 
@@ -269,7 +277,7 @@ async function dispatch(name, args) {
       const allActiveJobs = Array.isArray(state.activeJobs) ? state.activeJobs : [];
       const activeJobs = cid ? allActiveJobs.filter((job) => job.conversationId === cid) : allActiveJobs;
       return {
-        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : { desktop: desktopStatus(), ...(detachCodex ? { codex: codexStatus() } : {}) }),
+        ...(sidecar ? { sidecarLink: 'sidecar://agy-stepcode-bridge/panel/' } : { desktop: desktopStatus() }),
         hubPid: lease.pid,
         stepcodeAccess: state.stepcodeAccess,
         settings: state.settings,
@@ -295,10 +303,8 @@ async function handleJsonRpc(msg) {
   try {
     if (method === 'initialize') {
       hostName = String(params?.clientInfo?.name || 'MCP');
-      if (!sidecar && process.platform === 'win32' && /codex/i.test(hostName)) {
-        detachCodex ??= attachCodex(hubClient);
-      }
-      if (!sidecar && existsSync(files.desktop) && !(detachCodex && codexEnabled())) {
+      codexHost ||= /codex/i.test(hostName);
+      if (!sidecar && !codexHost && existsSync(files.desktop)) {
         try {
           if (!existsSync(files.current) && desktopStatus().enabled) focusConversation(defaultConversation, hostName, process.cwd());
           launchDesktop('auto');
@@ -385,12 +391,11 @@ function serve() {
   process.stdin.on('end', async () => {
     accept(tail);
     await Promise.allSettled(pending);
-    detachCodex?.();
     hubClient.unregisterClient();
   });
 }
 
-process.on('exit', () => { detachCodex?.(); hubClient.unregisterClient(); });
+process.on('exit', () => { hubClient.unregisterClient(); });
 process.on('SIGINT', () => process.exit(130));
 process.on('SIGTERM', () => process.exit(143));
 

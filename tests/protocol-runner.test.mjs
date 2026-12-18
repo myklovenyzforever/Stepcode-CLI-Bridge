@@ -282,6 +282,59 @@ function mcpPeer(f) {
   return { rpc, call, ok, async close() { if (!child.stdin.writableEnded) child.stdin.end(); await closed; } };
 }
 
+test('Codex stdio isolates chats across reconnects without the old UI, including same-name chats', { timeout: 30000 }, async t => {
+  const f = fixture(), files = getBridgePaths(f.data);
+  Object.assign(f.env, { STEPCODE_BRIDGE_HOST: 'mcp', STEPCODE_BRIDGE_DATA_DIR: f.data,
+    CODEX_HOME: f.home, STEPCODE_BRIDGE_OPEN_NATIVE: '0' });
+  // Simulate a user who previously enabled the separate UI for a different MCP host.
+  // Codex has to recognize clientInfo and bypass it even without an environment hint.
+  write(join(f.data, 'ui-desktop.json'), { enabled: true });
+  const peers = [];
+  async function connect() {
+    const p = mcpPeer(f);
+    peers.push(p);
+    await p.rpc('initialize', { clientInfo: { name: 'codex' } });
+    return p;
+  }
+  t.after(async () => {
+    try {
+      await Promise.all(peers.map(p => p.close()));
+      await until(() => !existsSync(files.lockFile), 'test daemon shutdown', 9000);
+    } finally { removeTemp(f.root); }
+  });
+  const a = '12345678-1000-4000-8000-000000000001', b = '12345678-1000-4000-8000-000000000002';
+  writeFileSync(join(f.home, 'session_index.jsonl'), [a,b].map(id => JSON.stringify({ id, thread_name: '同名' })).join('\n'));
+  const peer = await connect();
+  const call = async (p, id, name, args = {}) => {
+    const result = await p.rpc('tools/call', { name, _meta: { 'codex/thread-id': id }, arguments: { cwd: f.work, ...args } });
+    return result.structuredContent;
+  };
+  const cap = await call(peer, a, 'stepcode_models');
+  assert.equal(cap.conversationId, a);
+  assert.equal(cap.stepcodeAccess.enabled, true);
+  assert.equal((await call(peer, a, 'stepcode_models', { conversationId: b })).errorCode, 'CONVERSATION_MISMATCH');
+  assert.equal((await call(peer, a, 'stepcode_ui', { openThread: true })).nativeThread.status, 'no-thread');
+  const run = (p, id) => call(p, id, 'stepcode_run', { prompt: 'step', mode: 'ask', waitSec: 6 });
+  const a1 = await run(peer, a), b1 = await run(peer, b);
+  assert.equal(a1.status, 'completed', a1.error);
+  assert.equal(a1.nativeDesktop, 'disabled');
+  assert.equal((await call(peer, a, 'stepcode_wait', { jobId: a1.jobId, waitSec: 0 })).threadId, a1.threadId);
+  writeFileSync(join(f.work, 'note.txt'), 'read only');
+  assert.match((await call(peer, a, 'stepcode_read_slice', { path: 'note.txt' })).content, /read only/);
+  assert.equal((await call(peer, a, 'stepcode_ui')).nativeThread, undefined);
+  assert.notEqual(a1.threadId, b1.threadId);
+  const again = await connect();
+  assert.equal((await run(again, a)).threadId, a1.threadId);
+  const ui = await call(again, a, 'stepcode_ui', { openPanel: true });
+  assert.equal(ui.nativeThread.threadId, a1.threadId);
+  assert.equal(ui.nativeThread.status, 'disabled');
+  assert.deepEqual(ui.codex, { native: false, capsule: false, sidebar: false });
+  assert.equal((await call(again, b, 'stepcode_sessions', { action: 'list' })).threads.length, 1);
+  for (const file of ['codex-owner.json', 'codex-request.json', 'ui-session.json', 'ui-current.json']) {
+    assert.equal(existsSync(join(f.data, file)), false);
+  }
+});
+
 test('stdio MCP, Sidecar and authenticated daemon agree on v2, compact dispatch, selective retrieval and draining', { timeout: 24000 }, async t => {
   const f = fixture(), files = getBridgePaths(f.data);
   f.env.AGY_STEPCODE_DRAIN_GRACE_MS = '6500';
@@ -306,7 +359,7 @@ test('stdio MCP, Sidecar and authenticated daemon agree on v2, compact dispatch,
   git(f.work, 'init', '-q');
   const peer = attach();
   const version = (await peer.rpc('initialize', {})).serverInfo.version;
-  assert.equal(version, '3.2.1');
+  assert.equal(version, '3.3.0');
   assert.equal(isCompatibleHubVersion('2.0.1'), true);
   assert.equal(isCompatibleHubVersion('2.2.0'), true);
   assert.equal(isCompatibleHubVersion('2.9.9', 2), true);

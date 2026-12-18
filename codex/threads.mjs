@@ -1,129 +1,79 @@
-/** Resolve only the foreground Codex document. A title is a lookup key, never a storage key. */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+/** Bind a tool call to its originating Codex thread and the requested project. */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { normalizeWindowsPath } from '../lib/paths.mjs';
+import { apiError, normalizeWindowsPath } from '../lib/paths.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const isThread = id => typeof id === 'string' && uuid.test(id);
-const homeDir = () => process.env.CODEX_HOME || join(homedir(), '.codex');
 const clean = value => String(value || '').trim();
-const reserved = /^(?:chatgpt|codex|new (?:thread|chat)|新(?:建)?(?:聊天|对话))$/i;
 
 export function codexCaller(meta, supplied, env = process.env) {
-  // Calls may come from background threads. Never infer the caller from the active window.
+  // The caller can be in the background. Never use the foreground window or the last job.
   const host = [meta?.['codex/thread-id'], meta?.['codex/threadId'], meta?.threadId, meta?.thread_id,
     meta?.['openai/threadId'], env.CODEX_THREAD_ID].find(isThread);
   const explicit = clean(supplied);
-  if (host && explicit && host !== explicit) throw Object.assign(new Error('调用来源与当前 Codex 对话不一致。'), { errorCode: 'CONVERSATION_MISMATCH' });
+  if (host && explicit && host !== explicit) throw apiError('CONVERSATION_MISMATCH', '调用来源与当前 Codex 对话不一致。');
   const id = host || explicit || clean(env.STEPCODE_BRIDGE_CONVERSATION_ID);
-  if (!isThread(id)) throw Object.assign(new Error('请从当前 Codex 终端读取 CODEX_THREAD_ID，并将它作为 conversationId 重试。'), { errorCode: 'CONVERSATION_REQUIRED' });
+  if (!isThread(id)) throw apiError('CONVERSATION_REQUIRED', '请从当前 Codex 终端读取 CODEX_THREAD_ID，并将它作为 conversationId 重试。');
   return id;
 }
 
-function entry(id, title, cwd) {
-  const workspacePath = normalizeWindowsPath(cwd) || '';
-  return { conversationId: id, title: clean(title), workspacePath, workspaceName: basename(workspacePath) };
-}
-
-export class CodexThreads {
-  constructor(home = homeDir()) { this.home = home; }
-
-  // The session index is the fallback for Node 20 and versions without the threads.name column.
-  index() {
-    const file = join(this.home, 'session_index.jsonl');
-    if (!existsSync(file)) return new Map();
-    const st = statSync(file);
-    const key = st.mtimeMs + ':' + st.size;
-    if (key === this.stamp) return this.names;
-    const names = new Map();
-    for (const line of readFileSync(file, 'utf8').split('\n')) {
-      if (!line) continue;
-      try {
-        const { id, thread_name: title } = JSON.parse(line);
-        if (isThread(id) && clean(title)) names.set(id, entry(id, title));
-      } catch { /* an append can still be in flight */ }
-    }
-    this.stamp = key;
-    return this.names = names;
-  }
-
-  database() {
-    if (this.db !== undefined) return this.db;
-    const file = readdirSync(this.home).filter(n => /^state_\d+\.sqlite$/.test(n))
+// Read only the folder and explicit display name. The first prompt is never a title fallback.
+export function codexProject(id, home = process.env.CODEX_HOME || join(homedir(), '.codex')) {
+  if (!isThread(id)) return {};
+  let db;
+  try {
+    const file = readdirSync(home).filter(n => /^state_\d+\.sqlite$/.test(n))
       .sort((a,b) => Number(b.match(/\d+/)[0]) - Number(a.match(/\d+/)[0]))[0];
-    if (!file) return null;
-    let DatabaseSync;
-    try { ({ DatabaseSync } = createRequire(import.meta.url)('node:sqlite')); }
-    catch { return this.db = null; }
-    const db = new DatabaseSync(join(this.home, file), { readOnly: true });
-    try {
-      const columns = db.prepare('PRAGMA table_info(threads)').all();
-      if (!['id', 'name', 'cwd', 'archived', 'title'].every(k => columns.some(c => c.name === k))) {
-        db.close();
-        return this.db = null;
-      }
-      // Never load transcripts or the first prompt as a display name.
-      this.lookup = db.prepare("SELECT id, cwd FROM threads WHERE archived=0 AND COALESCE(NULLIF(trim(name),''),trim(title))=? LIMIT 2");
-      this.byId = db.prepare('SELECT name, cwd FROM threads WHERE id=?');
-      return this.db = db;
-    } catch (err) { db.close(); throw err; }
-  }
-
-  find(title) {
-    title = clean(title);
-    if (!title || reserved.test(title)) return { reason: 'waiting' };
-    try {
-      const matches = this.database() ? this.lookup.all(title).map(r => entry(r.id, title, r.cwd))
-        : [...this.index().values()].filter(r => r.title === title);
-      if (matches.length > 1) return { reason: 'ambiguous' };
-      if (matches.length && isThread(matches[0].conversationId)) return { current: matches[0] };
-      return { reason: 'waiting' };
-    } catch { return { reason: 'unavailable' }; }
-  }
-
-  get(id) {
-    if (!isThread(id)) return;
-    try {
-      if (!this.database()) return this.index().get(id);
-      const row = this.byId.get(id);
-      if (row && clean(row.name)) return entry(id, row.name, row.cwd);
-    } catch { /* keep the stored name if the host is busy */ }
-  }
-
-  close() { this.db?.close(); this.db = undefined; }
+    if (file) {
+      const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
+      db = new DatabaseSync(join(home, file), { readOnly: true });
+      const hasName = db.prepare('PRAGMA table_info(threads)').all().some(c => c.name === 'name');
+      const row = db.prepare('SELECT cwd' + (hasName ? ', name' : '') + ' FROM threads WHERE id=?').get(id);
+      if (row) return { title: clean(row.name), cwd: normalizeWindowsPath(row.cwd) };
+    }
+  } catch { /* Optional on older Node and when the local database is busy. */ }
+  finally { db?.close(); }
+  const index = join(home, 'session_index.jsonl');
+  let title = '';
+  if (existsSync(index)) try {
+    for (const line of readFileSync(index, 'utf8').split('\n')) {
+      if (!line.includes(id)) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry.id === id && clean(entry.thread_name)) title = clean(entry.thread_name);
+      } catch { /* the last line can be incomplete */ }
+    }
+  } catch { /* The caller can still supply an absolute project path. */ }
+  return { title };
 }
 
-/** Each foreground change invalidates in-flight panel requests, even A → B → A. */
-export class CodexSelection {
-  constructor(threads = new CodexThreads()) {
-    this.threads = threads;
-    this.snapshot = { reason: 'waiting', binding: '0' };
-    this.revision = 0;
+export function canonicalProject(path) {
+  if (!path || !isAbsolute(path) || !statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+    throw apiError('WORKSPACE_REQUIRED', '请指定本机现有项目的绝对路径 cwd。');
   }
+  return normalizeWindowsPath(realpathSync.native(path));
+}
 
-  observe(title, now = Date.now()) {
-    this.lastSeen = now;
-    if (this.title === title && now < this.nextLookup) return false;
-    this.title = title;
-    const next = this.threads.find(title);
-    this.nextLookup = now + (next.current ? 1800 : 450);
-    if (this.snapshot.reason === next.reason &&
-        this.snapshot.current?.conversationId === next.current?.conversationId &&
-        this.snapshot.current?.title === next.current?.title &&
-        this.snapshot.current?.workspacePath === next.current?.workspacePath) return false;
-    this.snapshot = { ...next, binding: String(++this.revision) };
-    return true;
-  }
+export function projectKey(path) {
+  const key = process.platform === 'win32' ? path.toLowerCase() : path;
+  // Session keys are already scoped by conversationId in the Hub.
+  return 'codex-project:' + createHash('sha256').update(key).digest('hex');
+}
 
-  history(groups) {
-    return groups.map(group => {
-      const id = group.conversationId;
-      const meta = this.threads.get(id);
-      if (meta) return { ...group, conversationTitle: meta.title, workspaceName: meta.workspaceName || group.workspaceName };
-      if (/^mcp-[0-9a-f-]{36}$/i.test(id)) return { ...group, conversationTitle: '旧版连接 · ' + id.slice(-6) };
-      return group;
-    });
-  }
+export function codexTarget(args, project = codexProject(args.conversationId)) {
+  const path = args.cwd || (!args.threadId && project.cwd);
+  const cwd = path ? canonicalProject(isAbsolute(path) ? path : project.cwd && resolve(project.cwd, path)) : undefined;
+  if (!cwd && !args.threadId) throw apiError('WORKSPACE_REQUIRED', '未识别 Codex 项目，请传入绝对路径 cwd。');
+  if (args.threadId && args.sessionKey) throw apiError('AMBIGUOUS_THREAD', 'threadId 和 sessionKey 只能指定一个。');
+  const sessionKey = args.threadId ? undefined : clean(args.sessionKey) || projectKey(cwd);
+  return { cwd, sessionKey, codex: { title: clean(project.title).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 70) } };
+}
+
+export function nativeTitle(title, threadId) {
+  const tag = createHash('sha256').update(threadId).digest('hex').slice(0, 10);
+  return (title || 'Codex') + ' · C-' + tag;
 }

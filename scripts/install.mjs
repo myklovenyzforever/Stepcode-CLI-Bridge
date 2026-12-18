@@ -16,7 +16,7 @@ const plugins = agy ? resolve(resolveGeminiBaseDir(), 'config', 'plugins')
   : host === 'codex' ? join(marketplace, 'plugins') : join(resolveBridgeDataDir(), 'plugins');
 const target = join(plugins, pluginName);
 const required = [
-  'codex/Capsule.cs', 'codex/host.ps1', 'codex/adapter.mjs', 'codex/session.mjs', 'codex/panel.mjs', 'codex/panel.js', 'codex/threads.mjs',
+  'codex/threads.mjs', 'codex/native.mjs', 'codex/stepcode.ps1',
   'desktop/launcher.mjs', 'desktop/main.mjs', 'desktop/preload.cjs', 'desktop/client.js', 'desktop/host.ps1', 'desktop/window.mjs',
   'mcp.json', 'LICENSE', 'CHANGELOG.md', 'README.md', 'package.json', 'plugin.json', 'mcp_config.json', 'assets/logo.svg',
   'bridge-daemon.mjs', 'lib/paths.mjs', 'lib/store.mjs', 'lib/stepcode-client.mjs', 'lib/stepcode-config.mjs',
@@ -104,19 +104,38 @@ function installCodex() {
     }],
   });
   codex('plugin', 'marketplace', 'add', marketplace);
-  const installed = codex('plugin', 'add', pluginName + '@' + marketplaceName);
-  const server = codex('mcp', 'get', 'stepcode');
-  if (!server.enabled || !server.transport.args?.some(p =>
-    normalizeWindowsPath(p) === join(normalizeWindowsPath(installed.installedPath), 'mcp', 'server.mjs'))) {
-    throw new Error('Codex 未启用预期的 stepcode MCP 入口，请检查插件状态。');
+  const id = pluginName + '@' + marketplaceName;
+  // Marketplace refresh can install the release before "plugin add". On Windows,
+  // replacing that now-active cache entry can fail with a sharing violation.
+  function installed() {
+    const plugin = codex('plugin', 'list', '--marketplace', marketplaceName).installed.find(p => p.pluginId === id);
+    if (!plugin?.enabled || plugin.version !== BRIDGE_INFO.version) return false;
+    const server = codex('mcp', 'get', 'stepcode');
+    const script = normalizeWindowsPath(server.transport?.args?.[0]);
+    if (!server.enabled || !script.endsWith(join(pluginName, BRIDGE_INFO.version, 'mcp', 'server.mjs'))) return false;
+    const root = dirname(dirname(script));
+    return required.every(file => existsSync(join(root, file)) &&
+      readFileSync(join(root, file)).equals(readFileSync(targetFile(file))));
   }
-  console.log('[install] Codex 已连接 ' + installed.pluginId + '，请在新对话使用。');
+  if (!installed()) {
+    try { codex('plugin', 'add', id); }
+    catch (err) { if (!installed()) throw err; }
+    if (!installed()) throw new Error('Codex 启用的插件与本地发行文件不一致，请检查插件状态。');
+  }
+  const oldUi = join(resolveBridgeDataDir(), 'codex-ui.json');
+  if (existsSync(oldUi)) writeJsonAtomicSync(oldUi, { enabled: false });
+  console.log('[install] Codex 已连接 ' + id + ' v' + BRIDGE_INFO.version + '。');
 }
 
 function copyRelease() {
   assertOwnedTarget();
   if (existsSync(target) && realpathSync(PLUGIN_ROOT) === realpathSync(target)) return;
   mkdirSync(target, { recursive: true });
+  // Remove retired files only from this plugin's generated installation directory.
+  for (const file of ['Capsule.cs', 'host.ps1', 'adapter.mjs', 'session.mjs', 'panel.mjs', 'panel.js']) {
+    const retired = targetFile('codex/' + file);
+    if (existsSync(retired)) unlinkSync(retired);
+  }
   for (const file of required) {
     const dest = targetFile(file);
     mkdirSync(dirname(dest), { recursive: true });
@@ -167,9 +186,14 @@ async function access(conversationId, level) {
 
 try {
   if (action === 'doctor') doctor(PLUGIN_ROOT);
+  else if (action === 'native') {
+    const { configureNative } = await import('../codex/native.mjs');
+    console.log(JSON.stringify(configureNative(resolveBridgeDataDir(), process.argv[3] || 'status')));
+  }
   else if (action === 'codex-ui') {
-    const { configureCodex } = await import('../codex/adapter.mjs');
-    await configureCodex(process.argv[3] || 'status', process.argv[4]);
+    if (process.argv[3] === 'off') writeJsonAtomicSync(join(resolveBridgeDataDir(), 'codex-ui.json'), { enabled: false });
+    else if (process.argv[3] && process.argv[3] !== 'status') throw new Error('Codex 胶囊与侧栏已移除。请使用 native on。');
+    console.log(JSON.stringify({ enabled: false, running: false, replacement: 'native' }));
   }
   else if (action === 'desktop') {
     const { manageDesktop } = await import('../desktop/launcher.mjs');
@@ -185,7 +209,7 @@ try {
     else if (agy) console.log('[install] 请在 Antigravity 中重新加载插件。');
     else printConfig(target);
   } else if (['mcp', 'codex', 'agy'].includes(host) && action === 'uninstall') uninstall();
-  else throw new Error('用法：node scripts/install.mjs install|uninstall [mcp|codex|agy] 或 doctor|config|access|desktop|codex-ui');
+  else throw new Error('用法：node scripts/install.mjs install|uninstall [mcp|codex|agy] 或 doctor|config|access|desktop|native');
 } catch (err) {
   console.error(`[${action}] ${err.message}`);
   process.exitCode = 1;

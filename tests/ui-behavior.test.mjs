@@ -4,9 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { capsuleWindow } from './helpers/capsule-dom.mjs';
-import { startPanel } from '../codex/panel.mjs';
-import { CodexSelection, CodexThreads, codexCaller } from '../codex/threads.mjs';
-import { capsuleView } from '../codex/adapter.mjs';
+import { codexCaller, codexProject, codexTarget, nativeTitle } from '../codex/threads.mjs';
+import { NativeDesktop } from '../codex/native.mjs';
 import { desktopProtocol, placement, rememberScope } from '../desktop/window.mjs';
 import { HttpBridgeServer } from '../lib/http-bridge.mjs';
 import { PLUGIN_ROOT } from '../lib/paths.mjs';
@@ -296,145 +295,90 @@ test('Desktop capsule applies the current scope and reports the rendered switch 
   } finally { page.overlay.dispose(); }
 });
 
-test('Codex tab requires a single-use ticket and same-origin session on allowlisted routes', async t => {
-  const calls = [];
-  const current = { conversationId: 'cx-example' };
-  let uiStyle = 'codex', binding = '1';
-  const panel = await startPanel({ callApi: async (path, options) => { calls.push(path); return { ok: true }; } },
-    { read: () => ({ current, binding, uiStyle }), style: value => { uiStyle = value; } });
-  t.after(() => panel.close());
-  const first = new URL(panel.open());
-  const { origin, hash } = new URL(panel.open());
-  const get = (path, headers) => fetch(origin + path, { headers });
-  const post = (path, extra = {}, body = '{}') => fetch(origin + path, {
-    method: 'POST', headers: { origin, 'Content-Type': 'application/json', ...extra }, body });
-  const html = await get('/');
-  assert.match(html.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
-  assert.equal(html.headers.get('Referrer-Policy'), 'no-referrer');
-  const page = await html.text();
-  assert.ok(page.includes('/desktop.js') && !page.includes('/preload.js') && !page.includes(hash.slice(1)));
-  assert.ok((await (await get('/desktop.js')).text()).includes('history.replaceState'));
-  for (const path of ['/context', '/api/state', '/api/history', '/ui-current.json']) {
-    assert.equal((await get(path)).status, 403);
-  }
-  const ticket = { 'X-Stepcode-Ticket': hash.slice(1) };
-  assert.equal((await post('/connect', { 'X-Stepcode-Ticket': first.hash.slice(1) })).status, 403);
-  assert.equal((await post('/connect', { ...ticket, origin: 'https://invalid.example' })).status, 403);
-  const granted = await post('/connect', ticket);
-  assert.equal(granted.status, 200);
-  const auth = { 'X-Stepcode-Panel': await granted.text(), 'X-Stepcode-Binding': binding };
-  assert.equal((await post('/connect', ticket)).status, 403);
-  assert.equal((await get('/context', { ...auth, origin: 'http://localhost:9999' })).status, 403);
-  assert.equal((await post('/api/access', { ...auth, origin: 'null' })).status, 403);
-  assert.equal((await get('/api/not-listed', auth)).status, 404);
-  assert.equal((await get('/../plugin.json', auth)).status, 404);
-  assert.equal((await get('/capsule', auth)).status, 404);
-  assert.equal((await post('/api/settings', { ...auth, 'Content-Type': 'text/plain' })).status, 415);
-  assert.equal((await post('/pin', auth)).status, 404);
-  assert.equal((await post('/api/settings', auth, '{"conversationId":"other"}')).status, 409);
-  binding = '3';
-  assert.equal((await post('/api/access', auth, JSON.stringify(current))).status, 409);
-  auth['X-Stepcode-Binding'] = binding;
-  assert.deepEqual((await (await get('/context', auth)).json()).current, current);
-  assert.equal((await post('/style', {}, '{"uiStyle":"agy"}')).status, 403);
-  assert.equal((await get('/style', auth)).status, 404);
-  assert.equal((await post('/style', auth, '{"uiStyle":"other"}')).status, 400);
-  assert.equal(uiStyle, 'codex');
-  for (const value of ['agy', 'codex']) {
-    assert.equal((await post('/style', auth, JSON.stringify({ uiStyle: value }))).status, 204);
-    assert.equal((await (await get('/context', auth)).json()).uiStyle, value);
-  }
-  assert.ok(panel.seen);
-  assert.deepEqual(calls, []);
-  assert.equal((await get('/api/state?conversationId=cx-example', auth)).status, 200);
-  assert.equal((await post('/api/access', auth, JSON.stringify(current))).status, 200);
-  assert.deepEqual(calls, ['/api/state?conversationId=cx-example', '/api/access']);
-});
-
-test('Codex stops advertising a disconnected panel for reuse and restores it on recovery', async () => {
-  let wake, online = true;
-  const list = { setAttribute() {} };
-  const document = {
-    documentElement: { dataset: {} }, body: { append() {} },
-    createElement: () => list,
-    querySelector: () => ({ before() {} }), addEventListener() {},
-  };
-  const current = { conversationId: 'example' };
-  const context = {
-    document, window: { dispatchEvent() {} }, Event, location: { hash: '' },
-    sessionStorage: { getItem: () => 'test-panel' }, Option: class {},
-    setInterval: fn => { wake = fn; },
-    fetch: async () => ({ ok: online, json: async () => ({ current, binding: '1' }) }),
-  };
-  vm.runInNewContext(read('codex/panel.js'), context);
-  await until(() => wake, 'panel connected');
-  assert.equal(document.title, 'StepCode · 控制面板');
-  online = false;
-  wake();
-  await until(() => document.documentElement.dataset.codexScope === 'waiting', 'stale panel disabled');
-  assert.equal(document.title, 'StepCode · 已断开');
-  online = true;
-  wake();
-  await until(() => document.documentElement.dataset.codexScope === 'thread', 'panel recovered');
-  assert.equal(document.title, 'StepCode · 控制面板');
-});
-
-test('Codex child control reflects the scoped access, quota, visibility, model and speed', () => {
-  const state = { conversationId: 'right', stepcodeAccess: { enabled: false }, settings: { enableWindowOverlay: true },
-    conversationStates: { wrong: { capsuleHidden: true } }, effectiveDefaults: { model: 'a/model', reasoningEffort: 'high' },
-    quota: { primary: { remainingPercent: 0 } }, activeJobs: [{ conversationId: 'wrong', model: 'wrong' }] };
-  const view = capsuleView(state);
-  assert.equal(view.style, 'codex');
-  assert.equal(capsuleView(state, 'agy').style, 'agy');
-  assert.deepEqual([view.enabled, view.visible, view.model, view.effort, view.quota, view.job], [false,true,'model','high','0%','']);
-  state.activeJobs.push({ conversationId: 'right', model: 'b/active', avgTokPerSec: 11.5, durationMs: 4300 });
-  assert.equal(capsuleView(state).job, '4s · 11.5 t/s');
-  assert.equal(capsuleView(state).model, 'active');
-  state.conversationStates.right = { capsuleHidden: true };
-  assert.equal(capsuleView(state).visible, false);
-});
-
-test('Codex hides unavailable quota controls but preserves zero, retry, and classic mode', () => {
-  const state = { conversationId: 'chat', settings: { enableWindowOverlay: true }, stepcodeAccess: { enabled: true },
-    effectiveDefaults: { model: 'stepfun/step-5', reasoningEffort: 'max' }, activeJobs: [],
-    quota: { quotaStatus: 'no_cost_endpoint' } };
-  const view = capsuleView(state);
-  assert.deepEqual([view.model, view.effort, view.quota], ['step-5', 'max', '']);
-  assert.equal(capsuleView(state, 'agy').quota, '--');
-  for (const [quota, expected] of [
-    [{ primary: { remainingPercent: 0 } }, '0%'], [{ remaining: 0 }, '0'],
-    [{ unlimited: true }, '无限'], [{ error: 'timeout' }, '异常'], [{ pending: true }, '--'],
-  ]) assert.equal(capsuleView({ ...state, quota }).quota, expected);
-});
-
 const chatA = '11111111-1000-4000-8000-000000000001';
 const chatB = '11111111-1000-4000-8000-000000000002';
 
-test('Codex resolves the latest title, refuses ambiguous or missing chats and invalidates stale tabs', t => {
-  const { home } = createHub(t);
-  const index = join(home, 'session_index.jsonl');
-  const line = (id, thread_name) => JSON.stringify({ id, thread_name }) + '\n';
-  const rows = line(chatA, '旧标题') + line(chatA, '论文') + line(chatB, '代码');
-  writeFileSync(index, rows);
-  const threads = new CodexThreads(home), selection = new CodexSelection(threads);
-  t.after(() => threads.close());
-  assert.equal(threads.find('旧标题').current, undefined);
-  assert.equal(selection.observe('论文', 1), true);
-  const first = selection.snapshot;
-  assert.equal(first.current.conversationId, chatA);
-  assert.equal(selection.observe('代码', 2), true);
-  assert.equal(selection.snapshot.current.conversationId, chatB);
-  assert.equal(selection.observe('论文', 3), true);
-  assert.notEqual(selection.snapshot.binding, first.binding);
-  writeFileSync(index, rows + line(chatB, '论文') + '{');
-  assert.equal(selection.observe('论文', 4000), true);
-  assert.equal(selection.snapshot.reason, 'ambiguous');
-  assert.equal(selection.snapshot.current, undefined);
-  assert.equal(selection.observe(null, 4001), true);
-  assert.equal(selection.snapshot.reason, 'waiting');
-  const groups = selection.history([{ conversationId: chatA }, { conversationId: 'mcp-' + chatB }]);
-  assert.equal(groups[0].conversationTitle, '论文');
-  assert.match(groups[1].conversationTitle, /旧版连接/);
+test('Codex uses caller ID even for duplicate titles, explicit project beats host cwd, no cwd guessing', t => {
+  const { home, work } = createHub(t);
+  const path = join(home, 'session_index.jsonl');
+  writeFileSync(path, [chatA, chatB].map(id => JSON.stringify({ id, thread_name: '同名' })).join('\n') + '\n{');
+  for (const id of [chatA, chatB]) assert.equal(codexProject(id, home).title, '同名');
+  assert.throws(() => codexTarget({}, {}), { errorCode: 'WORKSPACE_REQUIRED' });
+  assert.throws(() => codexTarget({ threadId: 'x', sessionKey: 'y' }, {}), { errorCode: 'AMBIGUOUS_THREAD' });
+  const a = codexTarget({ cwd: work }, { title: '测试', cwd: home });
+  const b = codexTarget({}, { title: '改名', cwd: work });
+  assert.equal(a.sessionKey, b.sessionKey);
+  assert.notEqual(a.sessionKey, codexTarget({}, { cwd: home }).sessionKey);
+  assert.equal(codexTarget({ cwd: work, sessionKey: 'other' }, {}).sessionKey, 'other');
+  assert.equal(codexTarget({ threadId: 'x' }, {}).sessionKey, undefined);
+  assert.notEqual(nativeTitle('同名', chatA), nativeTitle('同名', chatB));
+});
+
+test('Codex maintains one native thread per project and caller, supports manual branches and close', async t => {
+  const { hub, work, home } = createHub(t, { portable: true });
+  const shown = [];
+  hub.runner.desktop = new NativeDesktop(() => true, async target => { shown.push(target); return 'selected'; });
+  const target = (conversationId, cwd, title, extra = {}) => ({ conversationId, ...extra,
+    ...codexTarget({ cwd, ...extra }, { title }) });
+  const run = params => hub.startAndWaitJob({ ...params, prompt: 'step', mode: 'ask', waitSec: 8 });
+  const a = target(chatA, work, '同名'), b = target(chatB, work, '同名');
+  const a1 = await run(a), b1 = await run(b);
+  assert.equal(a1.status, 'completed', a1.error);
+  assert.notEqual(a1.threadId, b1.threadId);
+  const a2 = await run(target(chatA, work, '改名'));
+  assert.equal(a2.threadId, a1.threadId);
+  assert.match(a2.nativeNotice, /已续接同一线程/);
+  assert.equal(a1.nativeNotice, undefined);
+  assert.equal(shown[2].title, nativeTitle('改名', a1.threadId));
+  assert.equal(shown.length, 3);
+  const other = await run(target(chatA, home, '改名'));
+  assert.notEqual(a1.threadId, other.threadId);
+  assert.equal(shown[3].cwd, home);
+  const branch = await run(target(chatA, work, '分支', { sessionKey: 'branch' }));
+  assert.notEqual(branch.threadId, a1.threadId);
+  assert.equal((await hub.manageThread({ ...a, action: 'preview' })).totalMessages, 4);
+  assert.equal((await hub.manageThread({ ...b, action: 'preview' })).totalMessages, 2);
+  assert.equal(shown.length, 5);
+  assert.equal((await hub.manageThread({ ...a, action: 'open' })).threadId, a1.threadId);
+  assert.equal(shown.length, 6);
+  await assert.rejects(run(target(chatA, home, '错误目录', { threadId: a1.threadId })), { errorCode: 'THREAD_PROJECT_MISMATCH' });
+  await assert.rejects(run(target(chatB, work, '错误对话', { threadId: a1.threadId })), /其他对话/);
+  await hub.manageThread({ ...a, action: 'close' });
+  assert.equal((await hub.manageThread({ ...a, action: 'open' })).status, 'no-thread');
+  assert.notEqual((await run(a)).threadId, a1.threadId);
+});
+
+test('Concurrent first Codex calls cannot split the mapping or focus an older thread late', async t => {
+  const { hub, work } = createHub(t, { portable: true });
+  const shown = [];
+  hub.runner.desktop = new NativeDesktop(() => true, async item => { shown.push(item.title); return 'selected'; });
+  const a = { conversationId: chatA, ...codexTarget({ cwd: work }, { title: 'A' }) };
+  const first = await hub.startAndWaitJob({ ...a, prompt: '[hold]', waitSec: 0 });
+  await assert.rejects(hub.startAndWaitJob({ ...a, prompt: 'second', waitSec: 0 }), /操作正在执行/);
+  await until(() => hub.runner.jobs.get(first.jobId)?.accepted, 'first request started');
+  assert.equal(shown.length, 0, 'do not cache an incomplete first reply');
+  assert.equal((await hub.manageThread({ ...a, action: 'open' })).status, 'busy');
+  await hub.waitJob(first.jobId, { conversationId: chatA, cancel: true, waitSec: 5 });
+  assert.equal(shown.length, 0);
+  assert.equal((await hub.manageThread({ ...a, action: 'list' })).threads.length, 1);
+  const stale = hub.runner.desktop.reserve('old'), recent = hub.runner.desktop.reserve('new');
+  assert.equal(await recent({ title: 'new' }), 'selected');
+  assert.equal(await stale({ title: 'old' }), 'superseded');
+  assert.equal(shown.at(-1), 'new');
+});
+
+test('Native UI failure leaves a completed task intact, denied calls never open StepCode', async t => {
+  const { hub, work } = createHub(t, { portable: true });
+  let opens = 0;
+  hub.runner.desktop = new NativeDesktop(() => true, async () => { opens++; throw new Error('app missing'); });
+  const a = { conversationId: chatA, ...codexTarget({ cwd: work }, {}), prompt: 'read', waitSec: 6 };
+  const first = await hub.startAndWaitJob(a);
+  assert.equal(first.status, 'completed');
+  assert.equal(first.nativeDesktop, 'unavailable');
+  hub.setConversationAccess({ conversationId: chatA, enabled: false });
+  await assert.rejects(hub.startAndWaitJob(a), { errorCode: 'STEPCODE_DISABLED' });
+  await assert.rejects(hub.manageThread({ ...a, action: 'open' }), { errorCode: 'STEPCODE_DISABLED' });
+  assert.equal(opens, 1);
 });
 
 test('Codex caller identity follows the invoking thread, never the last selected chat', () => {

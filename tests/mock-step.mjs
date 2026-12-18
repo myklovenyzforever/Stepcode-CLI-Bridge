@@ -128,7 +128,8 @@ async function handle(req) {
     case 'get_state':
       if (turn?.message.includes('[silent]')) return;
       while (!existsSync(join(home, 'ready'))) await delay(30);
-      return response(req, { sessionFile: session.file, sessionId: session.id, messageCount: session.messages.length });
+      return response(req, { sessionFile: session.file, sessionId: session.id, sessionName: session.name, messageCount: session.messages.length });
+    case 'set_session_name': session.name = req.name; save(); return response(req);
     case 'get_available_models':
       return response(req, { models: [
         { id: 'step-5', provider: 'stepfun', name: 'Step 5', reasoning: true, contextWindow: 131072, headers: { Authorization: process.env.STEP_TEST_PRIVATE } },
