@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "stepcode-cli-bridge",
-  "version": "3.3.0",
-  "description": "Connect MCP agents to StepCode CLI with per-project Codex threads, on-demand StepCode Desktop launch and Antigravity support.",
+  "version": "3.3.1",
+  "description": "Connect MCP agents to StepCode CLI with one StepCode thread per Codex chat, on-demand StepCode Desktop launch and Antigravity support.",
   "license": "MIT",
   "repository": "https://github.com/myklovenyzforever/Stepcode-CLI-Bridge",
   "keywords": [
@@ -18,7 +18,7 @@
       "interface": {
         "displayName": "Stepcode-CLI-Bridge",
         "shortDescription": "在本机 StepCode 打开同项目的独立对话",
-        "longDescription": "通过 MCP 使用本机 StepCode 进行问答、代码审查和授权后的编程。按 Codex 聊天和项目目录续接独立线程。Windows 仅在提交任务或明确请求时打开 StepCode 桌面版。",
+        "longDescription": "通过 MCP 使用本机 StepCode 进行问答、代码审查和授权后的编程。每条 Codex 对话对应一个 StepCode 线程。协作时先询问缺少的模型或思考档位。Windows 仅在提交任务或明确请求时打开 StepCode 桌面版。",
         "category": "Developer Tools",
         "brandColor": "#2563EB",
         "logo": "./assets/logo.svg",

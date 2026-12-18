@@ -8,7 +8,7 @@ import { HubClient } from './hub-client.mjs';
 import { desktopStatus, files, focusConversation, launchDesktop } from '../desktop/launcher.mjs';
 
 import { nativeEnabled } from '../codex/native.mjs';
-import { codexCaller, codexTarget } from '../codex/threads.mjs';
+import { codexCaller, codexTarget, requireCodexSelection } from '../codex/threads.mjs';
 
 const sidecar = isAntigravity();
 let codexHost = process.env.STEPCODE_BRIDGE_HOST === 'codex' || Boolean(process.env.CODEX_THREAD_ID);
@@ -43,7 +43,7 @@ const TOOLS = [
   {
     name: 'stepcode_run',
     description:
-      'Run a local StepCode CLI task. Use ask or review for read-only work. Check stepcode_models for permissions. Supply the project cwd. If still running, continue with stepcode_wait using the returned conversationId and jobId.',
+      'Run a local StepCode CLI task. In Codex, ask the user for any missing model or reasoning effort before each new collaboration. Wait for their choice. Use ask or review for read-only work. Check stepcode_models for permissions. Supply the project cwd. Continue running jobs via stepcode_wait.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -78,13 +78,13 @@ const TOOLS = [
           items: { type: 'string' },
           description: 'Additional directories outside cwd described to the worker as extra readable roots.',
         },
-        threadId: { type: 'string', description: 'Explicitly continue a StepCode thread. For normal Codex tasks omit both threadId and sessionKey to reuse this chat’s thread in the project.' },
-        sessionKey: { type: 'string', description: 'Logical session key mapped to a persistent StepCode thread.' },
-        model: { type: 'string', description: 'Optional model ID. Omit for the configured default. Locked selections require an explicit user override.' },
+        threadId: { type: 'string', description: 'In Codex omit to resume this chat. Only specify to resolve ambiguous legacy threads with the user.' },
+        sessionKey: { type: 'string', description: 'Logical session key for other hosts. Omit in Codex.' },
+        model: { type: 'string', description: 'Model ID. In Codex ask the user if omitted. Use a default only on explicit request.' },
         reasoningEffort: {
           type: 'string',
           enum: [...REASONING_EFFORTS],
-          description: 'Optional reasoning level. Automatic selections follow effectiveDefaults.maxAutoReasoningEffort.',
+          description: 'Reasoning level. In Codex ask the user if omitted. Use a default only on explicit request.',
         },
         sandbox: {
           type: 'string',
@@ -137,7 +137,7 @@ const TOOLS = [
   },
   {
     name: 'stepcode_sessions',
-    description: 'List active jobs and persistent StepCode threads, or read, compact, fork, or close a thread.',
+    description: 'List active jobs and persistent StepCode threads, or read, compact, or close a thread. Fork is available outside Codex.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -179,8 +179,7 @@ const TOOLS = [
       properties: {
         ...origin,
         ...(sidecar ? {} : {
-          openThread: { type: 'boolean', description: 'Open this Codex chat’s saved thread in StepCode Desktop. Supply the same project cwd.' },
-          sessionKey: { type: 'string', description: 'Optional explicit branch to open instead of the default project thread.' },
+          openThread: { type: 'boolean', description: 'Open this Codex chat’s saved thread in StepCode Desktop.' },
           openPanel: { type: 'boolean', description: 'Legacy alias for openThread on Codex. Other clients open their optional desktop panel.' },
         }),
       },
@@ -225,11 +224,13 @@ async function handleToolCall(name, args = {}, meta) {
   const params = { ...(name === 'stepcode_wait' ? { waitSec: 20 } : {}), ...args, conversationId };
   delete params.codex;
   const open = name === 'stepcode_ui' && (args.openThread === true || args.openPanel === true);
-  if (follow && (name === 'stepcode_run' || open)) {
+  if (follow && name === 'stepcode_run') {
+    requireCodexSelection(params);
     Object.assign(params, codexTarget(params));
   } else if (args.cwd || (['stepcode_run', 'stepcode_read_slice'].includes(name) && !args.threadId)) {
     params.cwd = resolve(args.cwd || '.');
   }
+  if (follow && (name === 'stepcode_sessions' || name === 'stepcode_models' || open)) params.codex = {};
   if (!follow && existsSync(files.desktop) && desktopStatus().enabled) {
     try {
       focusConversation(conversationId, hostName, params.cwd || process.cwd());
@@ -240,7 +241,7 @@ async function handleToolCall(name, args = {}, meta) {
   if (follow && name === 'stepcode_ui') {
     data.codex = { native: nativeEnabled(hubClient.dataDir), capsule: false, sidebar: false };
     if (open) data.nativeThread = await hubClient.callApi('/api/thread', { method: 'POST', body: {
-      conversationId, cwd: params.cwd, sessionKey: params.sessionKey, action: 'open', codex: params.codex,
+      conversationId, action: 'open', codex: params.codex,
     } });
   }
   return { conversationId, ...data };
@@ -252,6 +253,7 @@ async function dispatch(name, args) {
       const qs = new URLSearchParams();
       for (const k of ['conversationId', 'windowId', 'draftId', 'pendingToken', 'cwd']) if (args[k] !== undefined) qs.set(k, String(args[k] ?? ''));
       const compact = args.forceRefresh ? false : (args.compact ?? true);
+      if (args.codex) qs.set('host', 'codex');
       if (args.forceRefresh) qs.set('force', '1');
       const suffix = qs.toString() ? `?${qs.toString()}` : '';
       return hubClient.callApi((compact ? '/api/capability' : '/api/models') + suffix, { method: 'GET', timeoutMs: 25_000 });

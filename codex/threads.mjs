@@ -1,10 +1,10 @@
-/** Bind a tool call to its originating Codex thread and the requested project. */
+/** Bind a tool call to its originating Codex chat, independently of the task directory. */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { apiError, normalizeWindowsPath } from '../lib/paths.mjs';
+import { AGENT_AUTO, REASONING_EFFORTS, apiError, normalizeWindowsPath } from '../lib/paths.mjs';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const isThread = id => typeof id === 'string' && uuid.test(id);
@@ -58,19 +58,48 @@ export function canonicalProject(path) {
   return normalizeWindowsPath(realpathSync.native(path));
 }
 
-export function projectKey(path) {
-  const key = process.platform === 'win32' ? path.toLowerCase() : path;
-  // Session keys are already scoped by conversationId in the Hub.
-  return 'codex-project:' + createHash('sha256').update(key).digest('hex');
+// The Hub scopes both the binding and the first-turn lock by conversationId.
+export const CODEX_SESSION = 'codex-chat';
+
+export function requireCodexSelection({ model, reasoningEffort }) {
+  const missing = [];
+  if (typeof model !== 'string' || !model.trim() || model.trim() === AGENT_AUTO) missing.push('model');
+  if (!REASONING_EFFORTS.includes(reasoningEffort)) missing.push('reasoningEffort');
+  if (!missing.length) return;
+  const fields = missing.map(key => key === 'model' ? '模型' : '思考档位').join('和');
+  throw apiError('CODEX_SELECTION_REQUIRED', `请先询问用户本次协作的${fields}，等用户明确选择后再提交。`, { missing });
+}
+
+export function codexThread(threads, conversationId, threadId) {
+  const owned = Object.values(threads).filter(t => t?.conversationId === conversationId && t.threadId);
+  const primary = owned.filter(t => t.sessionKey === CODEX_SESSION);
+  if (threadId && !owned.some(t => t.threadId === threadId)) {
+    throw apiError('THREAD_NOT_OWNED', '指定线程不属于当前 Codex 对话。');
+  }
+  if (primary.length > 1) throw apiError('AMBIGUOUS_THREAD', '当前 Codex 对话存在重复的主线程绑定。');
+  if (primary.length) {
+    if (threadId && primary[0].threadId !== threadId) {
+      throw apiError('CODEX_THREAD_BOUND', '该 Codex 对话已绑定其他线程，请沿用主线程。');
+    }
+    return primary[0];
+  }
+  // Adopt the only legacy thread on its next turn. Multiple historical sessions
+  // require an explicit choice, never a guess based on cwd, recency or title.
+  if (threadId) return owned.find(t => t.threadId === threadId);
+  if (owned.length > 1) {
+    throw apiError('AMBIGUOUS_THREAD', '该对话有多个旧线程，请列出会话并让用户选择要续接的 threadId。');
+  }
+  return owned[0] || null;
 }
 
 export function codexTarget(args, project = codexProject(args.conversationId)) {
   const path = args.cwd || (!args.threadId && project.cwd);
   const cwd = path ? canonicalProject(isAbsolute(path) ? path : project.cwd && resolve(project.cwd, path)) : undefined;
   if (!cwd && !args.threadId) throw apiError('WORKSPACE_REQUIRED', '未识别 Codex 项目，请传入绝对路径 cwd。');
-  if (args.threadId && args.sessionKey) throw apiError('AMBIGUOUS_THREAD', 'threadId 和 sessionKey 只能指定一个。');
-  const sessionKey = args.threadId ? undefined : clean(args.sessionKey) || projectKey(cwd);
-  return { cwd, sessionKey, codex: { title: clean(project.title).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 70) } };
+  if (args.sessionKey && args.sessionKey !== CODEX_SESSION) {
+    throw apiError('CODEX_BRANCH_DISABLED', '每条 Codex 对话只绑定一个 StepCode 线程。请省略 sessionKey。');
+  }
+  return { cwd, sessionKey: CODEX_SESSION, codex: { title: clean(project.title).replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, 70) } };
 }
 
 export function nativeTitle(title, threadId) {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { capsuleWindow } from './helpers/capsule-dom.mjs';
-import { codexCaller, codexProject, codexTarget, nativeTitle } from '../codex/threads.mjs';
+import { CODEX_SESSION, codexCaller, codexProject, codexTarget, nativeTitle } from '../codex/threads.mjs';
 import { NativeDesktop } from '../codex/native.mjs';
 import { desktopProtocol, placement, rememberScope } from '../desktop/window.mjs';
 import { HttpBridgeServer } from '../lib/http-bridge.mjs';
@@ -297,6 +297,7 @@ test('Desktop capsule applies the current scope and reports the rendered switch 
 
 const chatA = '11111111-1000-4000-8000-000000000001';
 const chatB = '11111111-1000-4000-8000-000000000002';
+const selection = { model: 'stepfun/step-5', reasoningEffort: 'max', forceModel: true };
 
 test('Codex uses caller ID even for duplicate titles, explicit project beats host cwd, no cwd guessing', t => {
   const { home, work } = createHub(t);
@@ -304,23 +305,23 @@ test('Codex uses caller ID even for duplicate titles, explicit project beats hos
   writeFileSync(path, [chatA, chatB].map(id => JSON.stringify({ id, thread_name: '同名' })).join('\n') + '\n{');
   for (const id of [chatA, chatB]) assert.equal(codexProject(id, home).title, '同名');
   assert.throws(() => codexTarget({}, {}), { errorCode: 'WORKSPACE_REQUIRED' });
-  assert.throws(() => codexTarget({ threadId: 'x', sessionKey: 'y' }, {}), { errorCode: 'AMBIGUOUS_THREAD' });
+  assert.throws(() => codexTarget({ threadId: 'x', sessionKey: 'y' }, {}), { errorCode: 'CODEX_BRANCH_DISABLED' });
   const a = codexTarget({ cwd: work }, { title: '测试', cwd: home });
   const b = codexTarget({}, { title: '改名', cwd: work });
   assert.equal(a.sessionKey, b.sessionKey);
-  assert.notEqual(a.sessionKey, codexTarget({}, { cwd: home }).sessionKey);
-  assert.equal(codexTarget({ cwd: work, sessionKey: 'other' }, {}).sessionKey, 'other');
-  assert.equal(codexTarget({ threadId: 'x' }, {}).sessionKey, undefined);
+  assert.equal(a.sessionKey, codexTarget({}, { cwd: home }).sessionKey);
+  assert.throws(() => codexTarget({ cwd: work, sessionKey: 'other' }, {}), { errorCode: 'CODEX_BRANCH_DISABLED' });
+  assert.equal(codexTarget({ threadId: 'x' }, {}).sessionKey, CODEX_SESSION);
   assert.notEqual(nativeTitle('同名', chatA), nativeTitle('同名', chatB));
 });
 
-test('Codex maintains one native thread per project and caller, supports manual branches and close', async t => {
+test('Codex keeps one native thread per chat across directories, model changes and renames', async t => {
   const { hub, work, home } = createHub(t, { portable: true });
   const shown = [];
   hub.runner.desktop = new NativeDesktop(() => true, async target => { shown.push(target); return 'selected'; });
   const target = (conversationId, cwd, title, extra = {}) => ({ conversationId, ...extra,
     ...codexTarget({ cwd, ...extra }, { title }) });
-  const run = params => hub.startAndWaitJob({ ...params, prompt: 'step', mode: 'ask', waitSec: 8 });
+  const run = params => hub.startAndWaitJob({ ...selection, ...params, prompt: 'step', mode: 'ask', waitSec: 8 });
   const a = target(chatA, work, '同名'), b = target(chatB, work, '同名');
   const a1 = await run(a), b1 = await run(b);
   assert.equal(a1.status, 'completed', a1.error);
@@ -331,30 +332,53 @@ test('Codex maintains one native thread per project and caller, supports manual 
   assert.equal(a1.nativeNotice, undefined);
   assert.equal(shown[2].title, nativeTitle('改名', a1.threadId));
   assert.equal(shown.length, 3);
-  const other = await run(target(chatA, home, '改名'));
-  assert.notEqual(a1.threadId, other.threadId);
-  assert.equal(shown[3].cwd, home);
-  const branch = await run(target(chatA, work, '分支', { sessionKey: 'branch' }));
-  assert.notEqual(branch.threadId, a1.threadId);
-  assert.equal((await hub.manageThread({ ...a, action: 'preview' })).totalMessages, 4);
+  const other = await run(target(chatA, home, '改名', { model: 'small', reasoningEffort: 'off' }));
+  assert.equal(other.status, 'completed', other.error);
+  assert.equal(a1.threadId, other.threadId);
+  assert.equal(other.cwd, home);
+  assert.equal(other.reasoningEffort, 'off');
+  assert.equal(shown[3].cwd, work, 'desktop still locates the original session file');
+  await assert.rejects(hub.manageThread({ ...a, action: 'fork', threadId: a1.threadId }), { errorCode: 'CODEX_BRANCH_DISABLED' });
+  // A v3.3.0 MCP connection sends only the chat ID for these operations.
+  assert.match(hub.capability({ conversationId: chatA }).selectionPolicy, /询问用户/);
+  await assert.rejects(hub.manageThread({ conversationId: chatA, action: 'fork', threadId: a1.threadId }), { errorCode: 'CODEX_BRANCH_DISABLED' });
+  assert.equal((await hub.manageThread({ conversationId: chatA, action: 'preview' })).threadId, a1.threadId);
+  assert.equal((await hub.manageThread({ ...a, action: 'preview' })).totalMessages, 6);
   assert.equal((await hub.manageThread({ ...b, action: 'preview' })).totalMessages, 2);
+  assert.equal(shown.length, 4);
+  assert.equal((await hub.manageThread({ ...a, cwd: home, action: 'open' })).threadId, a1.threadId);
   assert.equal(shown.length, 5);
-  assert.equal((await hub.manageThread({ ...a, action: 'open' })).threadId, a1.threadId);
-  assert.equal(shown.length, 6);
-  await assert.rejects(run(target(chatA, home, '错误目录', { threadId: a1.threadId })), { errorCode: 'THREAD_PROJECT_MISMATCH' });
-  await assert.rejects(run(target(chatB, work, '错误对话', { threadId: a1.threadId })), /其他对话/);
+  await assert.rejects(run(target(chatB, work, '错误对话', { threadId: a1.threadId })), { errorCode: 'THREAD_NOT_OWNED' });
   await hub.manageThread({ ...a, action: 'close' });
   assert.equal((await hub.manageThread({ ...a, action: 'open' })).status, 'no-thread');
   assert.notEqual((await run(a)).threadId, a1.threadId);
 });
 
+test('Codex adopts existing sessions once and asks before choosing among old branches', async t => {
+  const { hub, work, home } = createHub(t, { portable: true });
+  hub.runner.desktop = new NativeDesktop(() => false);
+  const run = extra => hub.startAndWaitJob({ conversationId: chatA, cwd: work, ...selection,
+    prompt: 'step', mode: 'ask', waitSec: 6, ...extra });
+  const legacy = await run({ sessionKey: 'codex-project:old' });
+  const current = { ...codexTarget({ cwd: home }, { title: '升级' }) };
+  assert.equal((await run(current)).threadId, legacy.threadId);
+  assert.equal(hub.store.getThreads()[legacy.threadId].sessionKey, CODEX_SESSION);
+  const branch = await run({ sessionKey: 'previous-branch' });
+  await assert.rejects(run({ ...current, threadId: branch.threadId }), { errorCode: 'CODEX_THREAD_BOUND' });
+  hub.store.saveThreadMeta(legacy.threadId, { sessionKey: 'codex-project:old' });
+  await assert.rejects(run(current), { errorCode: 'AMBIGUOUS_THREAD' });
+  assert.equal((await run({ ...current, threadId: legacy.threadId })).threadId, legacy.threadId);
+  assert.equal((await run(current)).threadId, legacy.threadId);
+  assert.equal(Object.keys(hub.store.getThreads()).length, 2);
+});
+
 test('Concurrent first Codex calls cannot split the mapping or focus an older thread late', async t => {
-  const { hub, work } = createHub(t, { portable: true });
+  const { hub, work, home } = createHub(t, { portable: true });
   const shown = [];
   hub.runner.desktop = new NativeDesktop(() => true, async item => { shown.push(item.title); return 'selected'; });
-  const a = { conversationId: chatA, ...codexTarget({ cwd: work }, { title: 'A' }) };
+  const a = { conversationId: chatA, ...selection, ...codexTarget({ cwd: work }, { title: 'A' }) };
   const first = await hub.startAndWaitJob({ ...a, prompt: '[hold]', waitSec: 0 });
-  await assert.rejects(hub.startAndWaitJob({ ...a, prompt: 'second', waitSec: 0 }), /操作正在执行/);
+  await assert.rejects(hub.startAndWaitJob({ ...a, cwd: home, prompt: 'second', waitSec: 0 }), /操作正在执行/);
   await until(() => hub.runner.jobs.get(first.jobId)?.accepted, 'first request started');
   assert.equal(shown.length, 0, 'do not cache an incomplete first reply');
   assert.equal((await hub.manageThread({ ...a, action: 'open' })).status, 'busy');
@@ -371,7 +395,10 @@ test('Native UI failure leaves a completed task intact, denied calls never open 
   const { hub, work } = createHub(t, { portable: true });
   let opens = 0;
   hub.runner.desktop = new NativeDesktop(() => true, async () => { opens++; throw new Error('app missing'); });
-  const a = { conversationId: chatA, ...codexTarget({ cwd: work }, {}), prompt: 'read', waitSec: 6 };
+  const a = { conversationId: chatA, ...selection, ...codexTarget({ cwd: work }, {}), prompt: 'read', waitSec: 6 };
+  await assert.rejects(hub.startAndWaitJob({ ...a, model: 'small' }), { errorCode: 'CODEX_SELECTION_MISMATCH' });
+  await assert.rejects(hub.startAndWaitJob({ ...a, model: '' }), { errorCode: 'CODEX_SELECTION_REQUIRED' });
+  assert.equal(opens, 0);
   const first = await hub.startAndWaitJob(a);
   assert.equal(first.status, 'completed');
   assert.equal(first.nativeDesktop, 'unavailable');

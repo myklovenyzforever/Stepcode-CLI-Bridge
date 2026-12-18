@@ -314,7 +314,19 @@ test('Codex stdio isolates chats across reconnects without the old UI, including
   assert.equal(cap.stepcodeAccess.enabled, true);
   assert.equal((await call(peer, a, 'stepcode_models', { conversationId: b })).errorCode, 'CONVERSATION_MISMATCH');
   assert.equal((await call(peer, a, 'stepcode_ui', { openThread: true })).nativeThread.status, 'no-thread');
-  const run = (p, id) => call(p, id, 'stepcode_run', { prompt: 'step', mode: 'ask', waitSec: 6 });
+  assert.match(cap.selectionPolicy, /询问用户/);
+  const task = { prompt: 'step', mode: 'ask', waitSec: 6 };
+  for (const [args, missing] of [
+    [{}, ['model', 'reasoningEffort']],
+    [{ model: 'step-5' }, ['reasoningEffort']],
+    [{ reasoningEffort: 'max' }, ['model']],
+  ]) {
+    const result = await call(peer, a, 'stepcode_run', { ...task, ...args });
+    assert.equal(result.errorCode, 'CODEX_SELECTION_REQUIRED');
+    assert.deepEqual(result.details.missing, missing);
+  }
+  assert.deepEqual((await call(peer, a, 'stepcode_sessions', { action: 'list' })).threads, []);
+  const run = (p, id, extra) => call(p, id, 'stepcode_run', { ...task, model: 'step-5', reasoningEffort: 'max', ...extra });
   const a1 = await run(peer, a), b1 = await run(peer, b);
   assert.equal(a1.status, 'completed', a1.error);
   assert.equal(a1.nativeDesktop, 'disabled');
@@ -324,7 +336,10 @@ test('Codex stdio isolates chats across reconnects without the old UI, including
   assert.equal((await call(peer, a, 'stepcode_ui')).nativeThread, undefined);
   assert.notEqual(a1.threadId, b1.threadId);
   const again = await connect();
-  assert.equal((await run(again, a)).threadId, a1.threadId);
+  assert.equal((await run(again, a, { cwd: f.home })).threadId, a1.threadId);
+  assert.equal((await run(again, a, { sessionKey: 'test' })).errorCode, 'CODEX_BRANCH_DISABLED');
+  assert.equal((await call(again, a, 'stepcode_sessions', { action: 'fork', threadId: a1.threadId })).errorCode, 'CODEX_BRANCH_DISABLED');
+  assert.equal((await call(again, a, 'stepcode_sessions', { action: 'list' })).threads.length, 1);
   const ui = await call(again, a, 'stepcode_ui', { openPanel: true });
   assert.equal(ui.nativeThread.threadId, a1.threadId);
   assert.equal(ui.nativeThread.status, 'disabled');
@@ -359,7 +374,7 @@ test('stdio MCP, Sidecar and authenticated daemon agree on v2, compact dispatch,
   git(f.work, 'init', '-q');
   const peer = attach();
   const version = (await peer.rpc('initialize', {})).serverInfo.version;
-  assert.equal(version, '3.3.0');
+  assert.equal(version, '3.3.1');
   assert.equal(isCompatibleHubVersion('2.0.1'), true);
   assert.equal(isCompatibleHubVersion('2.2.0'), true);
   assert.equal(isCompatibleHubVersion('2.9.9', 2), true);

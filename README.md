@@ -1,6 +1,6 @@
 # Stepcode-CLI-Bridge
 
-**v3.3.0** 将本机 StepCode CLI 接到 Codex、支持 stdio MCP 的 Agent，以及能运行命令的工具。支持只读问答、代码审查、授权后的编程、任务跟进、文件切片和线程续接。Windows 版 Codex 可按项目和聊天打开本机 StepCode 桌面会话，其他客户端可选独立面板，Antigravity 保留原生适配。
+**v3.3.1** 将本机 StepCode CLI 接到 Codex、支持 stdio MCP 的 Agent，以及能运行命令的工具。支持只读问答、代码审查、授权后的编程、任务跟进、文件切片和线程续接。Windows 版 Codex 可按聊天打开本机 StepCode 桌面会话，其他客户端可选独立面板，Antigravity 保留原生适配。
 
 ## 安装
 
@@ -28,10 +28,12 @@ codex mcp get stepcode
 
 Windows 安装 StepCode 桌面版后，直接在 Codex 说「用 StepCode 审查当前项目」即可。v3.3.0 已移除 Codex 胶囊和内置右侧栏入口。插件不监听前台窗口。切聊天、启动 MCP、查额度和轮询任务都不会打开桌面版。
 
-- **同项目、同聊天**。正常提交 `stepcode_run` 时省略 `threadId` 和 `sessionKey`，后续任务自动续接同一条 StepCode 原生会话。换聊天或项目会分开，即使聊天同名也能区分。没有明确归属的旧线程保持原样，可按原 `threadId` 显式续接。
-- **项目目录**。优先使用本次任务的绝对路径 `cwd`。缺省时按调用者的 Codex 线程 ID 查询本机项目目录。若未能读取目录，请显式传 `cwd`。无法确认身份时传入当前 Codex 终端的 `CODEX_THREAD_ID` 作为 `conversationId`。插件不会根据窗口标题或最近一次请求猜测身份。
+- **每次新协作先确认选择**。如果你说「用 StepCode 帮我审查」，Codex 会先问模型和思考档位。只指定一项就只问另一项。明确说「用默认」可使用当前默认配置。同一任务的后续步骤沿用本次选择。
+- **一条聊天对应一个线程**。按 Codex 对话 ID 续接。聊天改名、更换模型、切换工作目录或重连后都会回到原线程。不同聊天即使同名、同项目也各用一条。只有一条旧线程时自动沿用，存在多条时先由用户指定要继续的线程。需要独立上下文时在 Codex 新建对话。
+- **调用参数**。在 Codex 调用 `stepcode_run` 时显式传入用户选定的 `model` 和 `reasoningEffort`。缺项会返回 `CODEX_SELECTION_REQUIRED`，且不创建任务。通常省略 `threadId` 和 `sessionKey`。仅在多个旧线程中指定一条时传 `threadId`。
+- **项目目录**。每次任务在指定的 `cwd` 中执行，桌面会话仍位于首次创建它的项目中。缺省时按调用者的 Codex 线程 ID 查询本机项目目录。若未能读取目录，请显式传 `cwd`。无法确认身份时传入当前 Codex 终端的 `CODEX_THREAD_ID` 作为 `conversationId`。插件不会根据窗口标题或最近一次请求猜测身份。
 - **打开时机**。成功完成并保存回复后，插件用 Windows 辅助功能在 StepCode 桌面版选择对应会话。标题末尾的短标识用于区分同名会话。任务依然由 CLI 按本次授权执行，插件不向桌面输入框粘贴消息，也不导入 Codex 全部聊天。请避免同时在两个客户端向同一线程发送消息。
-- **重新打开**。调用 `stepcode_ui({openThread: true, cwd})` 可重新定位默认线程。自定义分支附带同一个 `sessionKey`。未创建或未保存时返回 `no-thread` 或 `missing`，不会额外发送模型请求。无法在桌面中定位时仍可通过 `stepcode_sessions` 读取已保存的内容。
+- **重新打开**。调用 `stepcode_ui({openThread: true})` 可重新定位本条聊天的线程。未创建或未保存时返回 `no-thread` 或 `missing`，不会额外发送模型请求。无法在桌面中定位时仍可通过 `stepcode_sessions` 读取已保存的内容。
 - **桌面缓存**。StepCode 1.0.6 可能保留已打开线程的旧画面。续写时查看 `nativeNotice`，本轮结果以 `stepcode_wait` 为准。如需重新加载，请等桌面版其他工作都结束后再手动选择「文件 → 重启服务」。插件不会自动重启服务。
 - **桌面开关**。运行 `node scripts/install.mjs native status` 查看设置，`native off` 停止自动打开，`native on` 恢复。关闭或未安装桌面版仍可使用 CLI 和线程续接。其他平台默认只使用 CLI。升级前已建立的旧 MCP 连接可能需要重新连接才能加载新入口。
 
@@ -134,7 +136,7 @@ defaultThinkingLevel = "max"
 ```
 
 - `step-5` 与 `stepfun/step-5` 均可用于调度。模型目录优先秒读本地配置，同时在后台通过 RPC 补充完整模型元数据（若 `~/.stepcode/config.toml` 配置了外部 MCP 服务导致冷启动较慢，首次 `get_state` 最多等待 45 秒）。
-- 选择「按需分配」可分别启用模型或思考档位的自动选择，也可点击「模型与档位按需分配」同时启用。未指定模型时沿用 `config.toml` 的默认模型。Step 5 的自动思考档位默认取 `high`，受「自动调档上限」`high` / `xhigh` / `max` 约束。Flash 等模型会采用上限内最高的兼容档位。
+- 在其他客户端选择「按需分配」可分别启用模型或思考档位的自动选择，也可点击「模型与档位按需分配」同时启用。未指定模型时沿用 `config.toml` 的默认模型。Step 5 的自动思考档位默认取 `high`，受「自动调档上限」`high` / `xhigh` / `max` 约束。Flash 等模型会采用上限内最高的兼容档位。
 - 「同步模型与档位到 CLI」将固定选项写入 `config.toml`。智能选项保留 CLI 原值。
 
 ### 执行权限与旧配置迁移
@@ -182,10 +184,10 @@ node --test tests/bridge.test.mjs
 | 工具 | 用法说明 |
 | :--- | :--- |
 | `stepcode_models` | 默认返回对话授权、有效模型与权限等轻量信息。传 `compact: false` 获取模型目录、各账户额度及诊断，`forceRefresh: true` 可刷新目录与额度。 |
-| `stepcode_run` | 按对话提交 `prompt`，可指定 `cwd`、附件、`ask` / `review` / `code`、`threadId` 或 `sessionKey`。`waitSec: 0` 立即返回任务 ID。 |
+| `stepcode_run` | 按对话提交 `prompt`，可指定 `cwd`、附件、`ask` / `review` / `code`。Codex 需提供模型和思考档位，其他宿主可指定 `threadId` 或 `sessionKey`。`waitSec: 0` 立即返回任务 ID。 |
 | `stepcode_wait` | 等待任务，或用 `steer` 与稳定的 `requestId` 追加指令。回执区分排队、已送达、重复、已结束。也可传 `cancel: true`。单次前台等待最多 120 秒。 |
 | `stepcode_read_slice` | 按工作区解析路径，读取带行号的 UTF-8 / UTF-16LE 文本。`maxBytes` 计入行号与换行，`hasMore` 指示还有内容。 |
-| `stepcode_sessions` | 列出会话、预览最近消息、读取、压缩、创建分支或关闭当前对话的线程。 |
+| `stepcode_sessions` | 列出会话、预览最近消息、读取、压缩或解除线程绑定。其他宿主可创建分支。 |
 | `stepcode_ui` | 获取当前对话开关、运行任务与 Hub 状态。Codex 传 `openThread: true` 打开本机 StepCode 的对应线程，旧参数 `openPanel: true` 也转到此入口。其他客户端可打开独立面板。Antigravity 返回侧栏链接。 |
 
 任务结束时默认返回 `replyPreview`、`outputLength`、变更文件和差异统计。用同一 `conversationId` 和 `jobId` 调用 `stepcode_wait`，按需传 `includeFullOutput: true` 读取已归档正文，或传 `includeDiff: true` 读取逐文件补丁。通用模式同时提供文本 JSON 和 `structuredContent`，Antigravity 的大字段仅出现在 `structuredContent`。归档预算和采集上限可能截断内容。Git 差异比较任务前后的工作树与暂存区，包含这段时间发生的外部修改，`diffAttribution` 会标明观察完整性。
